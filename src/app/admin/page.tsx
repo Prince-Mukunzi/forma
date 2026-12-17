@@ -138,6 +138,7 @@ export default function AdminDashboardPage() {
   const [results, setResults] = useState<ResultsPayload | null>(null);
   const [submissions, setSubmissions] = useState<SubmissionRecord[]>([]);
   const [liveConnected, setLiveConnected] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = useState<"all" | VotingStatus>("all");
@@ -277,6 +278,7 @@ export default function AdminDashboardPage() {
         setQuestions(data.questions || []);
         setHasLoadedOverview(true);
         setAuthenticated(true);
+        setLastSyncedAt(new Date());
       } catch (err) {
         pushToast({
           title: "Connection error",
@@ -306,6 +308,7 @@ export default function AdminDashboardPage() {
       const subData = await subRes.json();
       setSubmissions(subData.submissions || []);
     }
+    setLastSyncedAt(new Date());
   }, []);
 
   useEffect(() => {
@@ -393,6 +396,28 @@ export default function AdminDashboardPage() {
       setLiveConnected(false);
     };
   }, [authenticated, activePollId]);
+
+  // Serverless-safe live sync every 3s for real-time results & ballots across Vercel instances
+  useEffect(() => {
+    if (!authenticated || !activePollId) return;
+    const interval = setInterval(() => {
+      fetchOverview(activePollId);
+      fetchResults(activePollId);
+      const openPid = inspectedParticipantIdRef.current;
+      if (openPid) {
+        fetch(
+          `/api/admin/responses?pollId=${encodeURIComponent(activePollId)}&participantId=${encodeURIComponent(openPid)}`,
+          { cache: "no-store" }
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .then((resData) => {
+            if (resData?.submission) setInspectedSubmission(resData.submission);
+          })
+          .catch(() => {});
+      }
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [authenticated, activePollId, fetchOverview, fetchResults]);
 
   useEffect(() => {
     if (authenticated && poll?.id) {
@@ -1653,6 +1678,25 @@ export default function AdminDashboardPage() {
                             },
                           ]}
                         />
+
+                        {participants[0] && (
+                          <div className="rounded-2xl border border-border bg-background/70 px-3.5 py-2.5 text-xs">
+                            <span className="font-medium text-muted-foreground">
+                              Preview ({participants[0].name}):{" "}
+                            </span>
+                            <span className="text-foreground break-words">
+                              {inviteTemplate
+                                .replace(/\{name\}/gi, participants[0].name)
+                                .replace(/\{poll\}/gi, poll.title)
+                                .replace(
+                                  /\{link\}/gi,
+                                  `${typeof window !== "undefined" ? window.location.origin : ""}/vote?code=${participants[0].invite_code}`
+                                )
+                                .replace(/\{pin\}/gi, participants[0].pin_display)
+                                .replace(/\{code\}/gi, participants[0].invite_code)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </CardContent>
                   </Card>
@@ -1867,20 +1911,20 @@ export default function AdminDashboardPage() {
                           {/* Top Header + Export */}
                           <div className="flex flex-wrap items-center justify-between gap-4">
                             <div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2.5">
                                 <h2 className="font-display text-2xl font-bold">
                                   Results &amp; Responses
                                 </h2>
-                                <Badge variant="outline" className="gap-1.5 text-[11px]">
-                                  <span
-                                    className={`h-1.5 w-1.5 rounded-full ${
-                                      poll.status === "open"
-                                        ? "bg-emerald-400 animate-pulse"
-                                        : "bg-zinc-400"
-                                    }`}
-                                  />
-                                  {poll.status === "open" ? "Live Monitoring" : "Final"}
-                                </Badge>
+                                {lastSyncedAt && (
+                                  <span className="text-[11px] font-mono text-muted-foreground">
+                                    Last synced{" "}
+                                    {lastSyncedAt.toLocaleTimeString([], {
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                      second: "2-digit",
+                                    })}
+                                  </span>
+                                )}
                               </div>
                               <p className="mt-0.5 text-xs text-muted-foreground">
                                 Real-time tallies, leaders, and individual ballots.
@@ -2476,8 +2520,9 @@ export default function AdminDashboardPage() {
         pollId={poll?.id}
         pollTitle={poll?.title}
         onMutated={async () => {
-          await fetchOverview(poll?.id);
-          if (poll?.id) await fetchResults(poll.id);
+          const targetId = activePollIdRef.current;
+          await fetchOverview(targetId);
+          if (targetId) await fetchResults(targetId);
         }}
       />
 

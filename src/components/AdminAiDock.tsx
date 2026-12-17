@@ -448,7 +448,7 @@ export function AdminAiDock({ pollId, pollTitle, onMutated }: AdminAiDockProps) 
         ],
       }));
 
-      if (data.mutated) {
+      if (data.mutated || (Array.isArray(data.actions) && data.actions.length > 0)) {
         await onMutated();
       }
     } catch {
@@ -541,7 +541,7 @@ export function AdminAiDock({ pollId, pollTitle, onMutated }: AdminAiDockProps) 
         ),
       }));
 
-      if (data.mutated) {
+      if (data.mutated || (Array.isArray(data.actions) && data.actions.length > 0)) {
         await onMutated();
       }
     } finally {

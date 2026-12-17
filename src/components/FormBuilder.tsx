@@ -27,6 +27,12 @@ import { AppIcon } from "@/components/AppIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
@@ -60,6 +66,7 @@ export function FormBuilder({
   onRefresh,
 }: FormBuilderProps) {
   const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [removingOption, setRemovingOption] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"split" | "editor" | "preview">("split");
   const [previewDevice, setPreviewDevice] = useState<"mobile" | "desktop">("mobile");
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(
@@ -134,6 +141,33 @@ export function FormBuilder({
       await onRefresh();
     } finally {
       setSyncingId(null);
+    }
+  };
+
+  const uniqueOptionLabels = React.useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const q of questions) {
+      for (const opt of q.options) {
+        const key = opt.label.trim().toLowerCase();
+        if (key && !seen.has(key)) {
+          seen.set(key, opt.label.trim());
+        }
+      }
+    }
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [questions]);
+
+  const handleRemoveOptionFromAll = async (label: string) => {
+    setRemovingOption(label);
+    try {
+      await fetch(`/api/admin/polls/${poll.id}/remove-option`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label }),
+      });
+      await onRefresh();
+    } finally {
+      setRemovingOption(null);
     }
   };
 
@@ -353,6 +387,34 @@ export function FormBuilder({
                 ? "Syncing..."
                 : `Use Respondents (${participantsCount})`}
             </Button>
+
+            {uniqueOptionLabels.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={Boolean(removingOption)}
+                    title="Remove a respondent or option from every question at once"
+                  >
+                    <AppIcon icon={Delete02Icon} size={13} />
+                    {removingOption ? `Removing ${removingOption}...` : "Remove from All"}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="max-h-64 overflow-y-auto">
+                  {uniqueOptionLabels.map((label) => (
+                    <DropdownMenuItem
+                      key={label}
+                      variant="destructive"
+                      onSelect={() => handleRemoveOptionFromAll(label)}
+                    >
+                      Remove {label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
 
             <Button type="button" variant="outline" size="sm" onClick={handleCopyPublicUrl}>
               <AppIcon icon={copiedLink ? Tick02Icon : Copy01Icon} size={14} />
