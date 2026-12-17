@@ -210,12 +210,14 @@ export function VotingExperience({
       setAuthError("Please select your name first.");
       return;
     }
-    if (authMethod === "pin" && !pin.trim()) {
-      setAuthError("Enter your 4-digit verification PIN.");
+
+    if (authMethod === "email") {
+      await handleSendEmailCode();
       return;
     }
-    if (authMethod === "email" && !verifyEmail.trim()) {
-      setAuthError("Enter your registered email address.");
+
+    if (!pin.trim()) {
+      setAuthError("Enter your 4-digit verification PIN.");
       return;
     }
 
@@ -225,11 +227,7 @@ export function VotingExperience({
       const res = await fetch("/api/vote/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          authMethod === "email"
-            ? { participantId: selectedParticipantId, email: verifyEmail.trim() }
-            : { participantId: selectedParticipantId, pin: pin.trim() }
-        ),
+        body: JSON.stringify({ participantId: selectedParticipantId, pin: pin.trim() }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -262,6 +260,10 @@ export function VotingExperience({
 
   const handleSendEmailCode = async () => {
     if (!selectedParticipantId) return;
+    if (!verifyEmail.trim()) {
+      setAuthError("Please enter your email address.");
+      return;
+    }
     setSendingEmailCode(true);
     setAuthError(null);
     setEmailCodeSentMsg(null);
@@ -269,14 +271,20 @@ export function VotingExperience({
       const res = await fetch("/api/vote/send-code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ participantId: selectedParticipantId }),
+        body: JSON.stringify({
+          participantId: selectedParticipantId,
+          email: verifyEmail.trim(),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
         setAuthError(data.error || "Could not send verification email.");
         return;
       }
-      setEmailCodeSentMsg("Verification link & PIN sent to your registered email.");
+      setAuthMethod("pin");
+      setEmailCodeSentMsg(
+        "PIN sent! Check your inbox and enter the 4-digit PIN below to continue."
+      );
     } catch {
       setAuthError("Network error while sending email.");
     } finally {
@@ -711,42 +719,41 @@ export function VotingExperience({
                             </CardTitle>
                             <CardDescription>
                               {authMethod === "email"
-                                ? "Enter your registered email address"
+                                ? "Enter your email and we will send your 4-digit PIN"
                                 : "Enter your 4-digit verification PIN"}
                             </CardDescription>
                           </div>
-                          {selectedParticipantObj.has_email && (
-                            <div className="inline-flex items-center rounded-full border border-border/80 bg-muted/40 p-0.5 text-xs">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAuthMethod("pin");
-                                  setAuthError(null);
-                                }}
-                                className={`cursor-pointer rounded-full px-3 py-1 font-medium transition-colors ${
-                                  authMethod === "pin"
-                                    ? "bg-background text-foreground shadow-xs"
-                                    : "text-muted-foreground hover:text-foreground"
-                                }`}
-                              >
-                                PIN
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAuthMethod("email");
-                                  setAuthError(null);
-                                }}
-                                className={`cursor-pointer rounded-full px-3 py-1 font-medium transition-colors ${
-                                  authMethod === "email"
-                                    ? "bg-background text-foreground shadow-xs"
-                                    : "text-muted-foreground hover:text-foreground"
-                                }`}
-                              >
-                                Email
-                              </button>
-                            </div>
-                          )}
+                          <div className="inline-flex items-center rounded-full border border-border/80 bg-muted/40 p-0.5 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAuthMethod("pin");
+                                setAuthError(null);
+                              }}
+                              className={`cursor-pointer rounded-full px-3 py-1 font-medium transition-colors ${
+                                authMethod === "pin"
+                                  ? "bg-background text-foreground shadow-xs"
+                                  : "text-muted-foreground hover:text-foreground"
+                              }`}
+                            >
+                              PIN
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAuthMethod("email");
+                                setAuthError(null);
+                                setEmailCodeSentMsg(null);
+                              }}
+                              className={`cursor-pointer rounded-full px-3 py-1 font-medium transition-colors ${
+                                authMethod === "email"
+                                  ? "bg-background text-foreground shadow-xs"
+                                  : "text-muted-foreground hover:text-foreground"
+                              }`}
+                            >
+                              Email
+                            </button>
+                          </div>
                         </div>
                       </CardHeader>
                       <CardContent className="space-y-3">
@@ -782,26 +789,21 @@ export function VotingExperience({
                         <Button
                           type="submit"
                           disabled={
-                            authLoading ||
-                            (authMethod === "email" ? !verifyEmail.trim() : !pin.trim())
+                            authMethod === "email"
+                              ? sendingEmailCode || !verifyEmail.trim()
+                              : authLoading || !pin.trim()
                           }
                           className="w-full cursor-pointer"
                         >
-                          {authLoading ? "Verifying..." : "Continue"}
+                          {authMethod === "email"
+                            ? sendingEmailCode
+                              ? "Sending PIN..."
+                              : "Send PIN to Email"
+                            : authLoading
+                              ? "Verifying..."
+                              : "Continue"}
                           <ArrowRight className="h-4 w-4" />
                         </Button>
-                        {selectedParticipantObj.has_email && (
-                          <button
-                            type="button"
-                            onClick={handleSendEmailCode}
-                            disabled={sendingEmailCode}
-                            className="w-full cursor-pointer pt-1 text-center text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline disabled:opacity-50"
-                          >
-                            {sendingEmailCode
-                              ? "Sending email..."
-                              : "Email me my PIN & invite link"}
-                          </button>
-                        )}
                       </CardContent>
                     </Card>
                   </motion.form>

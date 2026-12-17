@@ -886,6 +886,40 @@ export async function updateParticipant(
     , [id])) as unknown as ParticipantAdmin;
 }
 
+export async function bindParticipantEmailIfEmpty(
+  participantId: string,
+  rawEmail: string
+): Promise<{ ok: true; email: string } | { ok: false; error: string }> {
+  const db = await getDb();
+  const normalized = rawEmail.trim().toLowerCase();
+  const existing = (await db.queryOne(
+    `SELECT id, email FROM participants WHERE id = ?`,
+    [participantId]
+  )) as { id: string; email: string | null } | undefined;
+
+  if (!existing) {
+    return { ok: false, error: "Respondent not found." };
+  }
+
+  const currentEmail = existing.email?.trim().toLowerCase();
+  if (currentEmail && currentEmail !== normalized) {
+    return {
+      ok: false,
+      error:
+        "A different email is already registered for this name. Use that email or enter your PIN.",
+    };
+  }
+
+  if (!currentEmail) {
+    await db.execute(`UPDATE participants SET email = ? WHERE id = ?`, [
+      normalized,
+      participantId,
+    ]);
+  }
+
+  return { ok: true, email: normalized };
+}
+
 export async function deleteParticipant(id: string): Promise<boolean> {
   const db = await getDb();
   const res = (await db.execute("DELETE FROM participants WHERE id = ?", [id]));

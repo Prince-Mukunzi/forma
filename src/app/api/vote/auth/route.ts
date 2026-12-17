@@ -13,13 +13,12 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       participantId?: string;
       pin?: string;
-      email?: string;
     };
-    const { participantId, pin, email } = body;
+    const { participantId, pin } = body;
 
-    if (!participantId || (!pin && !email)) {
+    if (!participantId || !pin) {
       return NextResponse.json(
-        { error: "Please select your name and enter your verification PIN or email." },
+        { error: "Please select your name and enter your 4-digit verification PIN." },
         { status: 400 }
       );
     }
@@ -29,20 +28,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Participant not found." }, { status: 404 });
     }
 
-    const pinValid = Boolean(pin && verifyPasscode(pin, record.passcode_hash));
-    const emailValid = Boolean(
-      email &&
-        record.email &&
-        email.trim().toLowerCase() === record.email.trim().toLowerCase()
-    );
-
-    if (!pinValid && !emailValid) {
+    if (!verifyPasscode(pin, record.passcode_hash)) {
       return NextResponse.json(
-        {
-          error: email
-            ? "That email does not match our records for this respondent."
-            : "Incorrect verification PIN. Please check your invite and try again.",
-        },
+        { error: "Incorrect verification PIN. Please check your invite or email and try again." },
         { status: 401 }
       );
     }
