@@ -501,6 +501,14 @@ function executeTool(
       case "get_app_state": {
         const targetPollId = resolvePollId();
         const { poll, overview, participants } = getAdminOverview(targetPollId);
+        if (!poll) {
+          return {
+            ok: true,
+            mutated: false,
+            summary: "No projects created yet.",
+            result: { all_polls: [], active_poll: null, overview: null, questions: [] },
+          };
+        }
         const questions = listQuestionsWithOptions(poll.id);
         const allPolls = listPolls();
         return {
@@ -1206,7 +1214,7 @@ export function executeApprovedTools(
   calls: Array<{ id: string; tool: string; args: Record<string, unknown> }>,
   pollId?: string
 ): { actions: AgentActionLog[]; mutated: boolean } {
-  const defaultPollId = pollId?.trim() || getDefaultPoll().id;
+  const defaultPollId = pollId?.trim() || getDefaultPoll()?.id || "";
   const actions: AgentActionLog[] = [];
   let mutated = false;
 
@@ -1240,7 +1248,7 @@ export async function runGroqAgent(params: {
   model: string;
 }> {
   const model = params.model || DEFAULT_GROQ_MODEL;
-  const defaultPollId = params.pollId?.trim() || getDefaultPoll().id;
+  const defaultPollId = params.pollId?.trim() || getDefaultPoll()?.id || "";
 
   const conversation: GroqMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },

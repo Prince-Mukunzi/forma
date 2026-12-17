@@ -20,7 +20,10 @@ export async function POST(request: Request) {
     if (!body.name || !body.name.trim()) {
       return NextResponse.json({ error: "Participant name is required." }, { status: 400 });
     }
-    const pollId = body.poll_id || getDefaultPoll().id;
+    const pollId = body.poll_id || getDefaultPoll()?.id;
+    if (!pollId) {
+      return NextResponse.json({ error: "No project found." }, { status: 404 });
+    }
     const participant = createParticipant({
       poll_id: pollId,
       name: body.name,

@@ -30,7 +30,7 @@ const globalForDb = globalThis as unknown as {
   __ffStudioSchemaVersion?: number;
 };
 
-function getRawDb(): DatabaseSync {
+export function getRawDb(): DatabaseSync {
   if (!globalForDb.__ffStudioDb) {
     const dbPath = path.join(getDataDir(), "studio.sqlite");
     const db = new DatabaseSync(dbPath);
@@ -186,195 +186,6 @@ function initializeSchemaAndSeed(db: DatabaseSync) {
   if (!new Set(partCols.map((c) => c.name)).has("phone")) {
     db.exec("ALTER TABLE participants ADD COLUMN phone TEXT;");
   }
-
-  const now = new Date().toISOString();
-
-  const adminRow = db.prepare("SELECT id FROM admin_users LIMIT 1").get();
-  if (!adminRow) {
-    const defaultAdminPin = process.env.ADMIN_PASSCODE || "2026";
-    db.prepare(
-      `INSERT INTO admin_users (id, email, name, passcode_hash, created_at)
-       VALUES (?, ?, ?, ?, ?)`
-    ).run(
-      crypto.randomUUID(),
-      "admin@studio.local",
-      "Workspace Organizer",
-      hashPasscode(defaultAdminPin),
-      now
-    );
-  }
-
-  const pollCount = db.prepare("SELECT COUNT(*) as cnt FROM polls").get() as { cnt: number };
-  if (pollCount.cnt === 0) {
-    const poll1Id = crypto.randomUUID();
-    db.prepare(
-      `INSERT INTO polls (
-        id, slug, title, description, welcome_headline,
-        completion_headline, completion_message, status,
-        identity_mode, ceremony_unlocked, allow_multiple_anonymous, show_live_results,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', 'identified_pin', 0, 0, 0, ?, ?)`
-    ).run(
-      poll1Id,
-      "annual-awards-2026",
-      "Annual Community Awards 2026",
-      "Celebrate the people who shaped our year. Cast your votes and share open feedback.",
-      "It's your time to weigh in.",
-      "Response recorded.",
-      "Your submission has been saved. Thank you for taking part.",
-      now,
-      now
-    );
-
-    const members = [
-      { name: "Grace Adebayo", pin: "1024", code: "GRACE26" },
-      { name: "David Okafor", pin: "2048", code: "DAVID26" },
-      { name: "Sarah Mensah", pin: "3072", code: "SARAH26" },
-      { name: "Daniel Boateng", pin: "4096", code: "DANIE26" },
-      { name: "Ruth Ndlovu", pin: "5120", code: "RUTH26" },
-      { name: "Samuel Kamau", pin: "6144", code: "SAMUE26" },
-      { name: "Esther Mukunzi", pin: "7168", code: "ESTHE26" },
-      { name: "Joshua Eze", pin: "8192", code: "JOSHU26" },
-    ];
-    const insertMember = db.prepare(
-      `INSERT INTO participants (id, poll_id, name, email, passcode_hash, pin_display, invite_code, voting_status, created_at)
-       VALUES (?, ?, ?, NULL, ?, ?, ?, 'not_started', ?)`
-    );
-    for (const m of members) {
-      insertMember.run(crypto.randomUUID(), poll1Id, m.name, hashPasscode(m.pin), m.pin, m.code, now);
-    }
-
-    const insertQ = db.prepare(
-      `INSERT INTO poll_questions (id, poll_id, title, description, question_type, required, theme_accent, sort_order, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    const insertOpt = db.prepare(
-      `INSERT INTO question_options (id, question_id, label, description, avatar_url, sort_order, created_at)
-       VALUES (?, ?, ?, ?, NULL, ?, ?)`
-    );
-
-    const q1 = crypto.randomUUID();
-    insertQ.run(
-      q1,
-      poll1Id,
-      "Always Fashionably Late",
-      "For the person who genuinely believes arriving 30 minutes late is right on schedule.",
-      "single_choice",
-      1,
-      "gold",
-      0,
-      now
-    );
-    ["Daniel Boateng", "Joshua Eze", "Sarah Mensah"].forEach((name, idx) => {
-      insertOpt.run(crypto.randomUUID(), q1, name, "Nominee", idx, now);
-    });
-
-    const q2 = crypto.randomUUID();
-    insertQ.run(
-      q2,
-      poll1Id,
-      "Most Reliable Teammate",
-      "The first person you message when you need help getting things over the finish line.",
-      "single_choice",
-      1,
-      "purple",
-      1,
-      now
-    );
-    ["Ruth Ndlovu", "Esther Mukunzi", "Grace Adebayo", "Samuel Kamau"].forEach((name, idx) => {
-      insertOpt.run(crypto.randomUUID(), q2, name, "Nominee", idx, now);
-    });
-
-    const q3 = crypto.randomUUID();
-    insertQ.run(
-      q3,
-      poll1Id,
-      "Which moments stood out most this year?",
-      "Select all that apply.",
-      "multiple_choice",
-      1,
-      "emerald",
-      2,
-      now
-    );
-    ["Weekly Sessions", "Community Dinners", "Annual Retreat", "Service Projects"].forEach(
-      (label, idx) => {
-        insertOpt.run(crypto.randomUUID(), q3, label, null, idx, now);
-      }
-    );
-
-    const q4 = crypto.randomUUID();
-    insertQ.run(
-      q4,
-      poll1Id,
-      "How would you rate our year overall?",
-      "1 = Needs work, 5 = Unforgettable.",
-      "rating",
-      1,
-      "amber",
-      3,
-      now
-    );
-
-    const q5 = crypto.randomUUID();
-    insertQ.run(
-      q5,
-      poll1Id,
-      "Share a highlight or shoutout",
-      "Open-ended response — tell us what you appreciated or want to see next year.",
-      "long_text",
-      0,
-      "cyan",
-      4,
-      now
-    );
-
-    // Seed a second poll (Full Anonymous Pulse)
-    const poll2Id = crypto.randomUUID();
-    db.prepare(
-      `INSERT INTO polls (
-        id, slug, title, description, welcome_headline,
-        completion_headline, completion_message, status,
-        identity_mode, ceremony_unlocked, allow_multiple_anonymous, show_live_results,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', 'full_anonymous', 0, 1, 1, ?, ?)`
-    ).run(
-      poll2Id,
-      "open-feedback-pulse",
-      "Open Feedback & Pulse Survey",
-      "Completely anonymous quick pulse check. No login or PIN required.",
-      "Share your candid feedback.",
-      "Thank you for your feedback.",
-      "Your anonymous response has been recorded.",
-      now,
-      now
-    );
-
-    const p2q1 = crypto.randomUUID();
-    insertQ.run(
-      p2q1,
-      poll2Id,
-      "Do you feel heard and supported in this group?",
-      "Quick pulse check.",
-      "yes_no",
-      1,
-      "gold",
-      0,
-      now
-    );
-    const p2q2 = crypto.randomUUID();
-    insertQ.run(
-      p2q2,
-      poll2Id,
-      "One thing we should start, stop, or continue?",
-      "Open-ended anonymous feedback.",
-      "long_text",
-      1,
-      "purple",
-      1,
-      now
-    );
-  }
 }
 
 function parseCeremonyConfig(raw: unknown): CeremonyConfig {
@@ -431,9 +242,9 @@ export function listPolls(): Poll[] {
   return rows.map(mapPollRow);
 }
 
-export function getDefaultPoll(): Poll {
+export function getDefaultPoll(): Poll | null {
   const polls = listPolls();
-  return polls[0];
+  return polls[0] ?? null;
 }
 
 export function getPollByIdOrSlug(idOrSlug?: string | null): Poll | null {
@@ -920,7 +731,8 @@ export function createParticipant(input: {
   pin?: string;
 }): ParticipantAdmin {
   const db = getRawDb();
-  const pollId = input.poll_id || getDefaultPoll().id;
+  const pollId = input.poll_id || getDefaultPoll()?.id;
+  if (!pollId) throw new Error("No project found.");
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const pin =
@@ -1114,7 +926,19 @@ export function deleteQuestionOption(id: string): boolean {
 export function getAdminOverview(pollId?: string | null) {
   const db = getRawDb();
   const polls = listPolls();
-  const poll = getPollByIdOrSlug(pollId) ?? polls[0];
+  const poll = getPollByIdOrSlug(pollId) ?? polls[0] ?? null;
+
+  if (!poll) {
+    return {
+      polls: [],
+      poll: null,
+      config: null,
+      overview: null,
+      participants: [],
+      questions: [],
+    };
+  }
+
   const participants = listParticipantsAdmin(poll.id);
   const questions = listQuestionsWithOptions(poll.id);
 
@@ -1677,12 +1501,22 @@ export function calculatePollResults(
     }
   }
 
+  const safeOverview = overview ?? {
+    total_participants: 0,
+    completed_ballots: 0,
+    outstanding_ballots: 0,
+    in_progress_count: 0,
+    not_started_count: 0,
+    completion_percentage: 0,
+    total_submissions: 0,
+  };
+
   const wrappedStats: PollWrappedStats = {
-    total_participants: overview.total_participants,
-    total_submissions: overview.total_submissions,
+    total_participants: safeOverview.total_participants,
+    total_submissions: safeOverview.total_submissions,
     total_questions: questions.length,
     total_answers_cast: answers.length,
-    participation_percentage: overview.completion_percentage,
+    participation_percentage: safeOverview.completion_percentage,
     most_nominated_member: null,
     most_competitive_question: mostCompetitive,
     closest_result: closestResult,
@@ -1691,7 +1525,7 @@ export function calculatePollResults(
 
   return {
     poll,
-    overview,
+    overview: safeOverview,
     wrapped_stats: wrappedStats,
     questions: questionResults,
   };
@@ -1707,7 +1541,9 @@ export function updateVotingConfig(updates: {
   status?: PollStatus;
   ceremony_unlocked?: boolean;
 }) {
-  return updatePoll(getDefaultPoll().id, {
+  const defaultPoll = getDefaultPoll();
+  if (!defaultPoll) return null;
+  return updatePoll(defaultPoll.id, {
     title: updates.event_title,
     description: updates.event_subtitle,
     status: updates.status,
@@ -1716,7 +1552,9 @@ export function updateVotingConfig(updates: {
 }
 
 export function listCategoriesWithNominees() {
-  return listQuestionsWithOptions(getDefaultPoll().id).map((q) => ({
+  const defaultPoll = getDefaultPoll();
+  if (!defaultPoll) return [];
+  return listQuestionsWithOptions(defaultPoll.id).map((q) => ({
     ...q,
     nominees: q.options.map((o) => ({
       id: o.id,
@@ -1734,8 +1572,10 @@ export function createCategory(input: {
   description: string;
   theme_accent?: string;
 }) {
+  const defaultPoll = getDefaultPoll();
+  if (!defaultPoll) throw new Error("No project found.");
   const q = createQuestion({
-    poll_id: getDefaultPoll().id,
+    poll_id: defaultPoll.id,
     title: input.title,
     description: input.description,
     question_type: "single_choice",
@@ -1785,7 +1625,9 @@ export function addNominee(input: {
 export const deleteNominee = deleteQuestionOption;
 
 export function calculateResults(allowWhileOpen = false) {
-  const res = calculatePollResults(getDefaultPoll().id, allowWhileOpen);
+  const defaultPoll = getDefaultPoll();
+  if (!defaultPoll) throw new Error("No project found.");
+  const res = calculatePollResults(defaultPoll.id, allowWhileOpen);
   return {
     ...res,
     categories: res.questions.map((q) => ({

@@ -29,7 +29,19 @@ export async function GET(request: Request) {
   }
 
   const poll =
-    getPollByIdOrSlug(pollParam || preselectedParticipant?.poll_id) ?? listPolls()[0];
+    getPollByIdOrSlug(pollParam || preselectedParticipant?.poll_id) ?? listPolls()[0] ?? null;
+
+  if (!poll) {
+    return NextResponse.json({
+      poll: null,
+      participants: [],
+      questions: [],
+      preselectedParticipant: null,
+      currentParticipant: null,
+      draftAnswers: {},
+      currentQuestionIndex: 0,
+    });
+  }
 
   const participants =
     poll.identity_mode === "full_anonymous" ? [] : listParticipantsPublic(poll.id);

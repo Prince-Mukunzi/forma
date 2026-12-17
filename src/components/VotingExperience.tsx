@@ -433,6 +433,35 @@ export function VotingExperience({
         }`}
       >
         <AnimatePresence mode="wait">
+          {!loading && !poll && (
+            <motion.section
+              key="no-project"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="my-auto mx-auto w-full max-w-md"
+            >
+              <Card className="border-border bg-card p-8 text-center space-y-5">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-border bg-secondary">
+                  <Trophy className="h-5 w-5" />
+                </div>
+                <div className="space-y-2">
+                  <h1 className="font-display text-2xl font-bold tracking-tight">
+                    No active project yet
+                  </h1>
+                  <p className="text-sm text-muted-foreground">
+                    Log in to the Admin Studio to create your first poll or awards form.
+                  </p>
+                </div>
+                <Link href="/admin" className="block">
+                  <Button size="lg" className="w-full">
+                    Go to Admin Studio
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </Link>
+              </Card>
+            </motion.section>
+          )}
+
           {/* STAGE 1: REDESIGNED WELCOME PAGE */}
           {stage === "welcome" && poll && (
             <motion.section

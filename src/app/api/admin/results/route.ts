@@ -9,7 +9,10 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const pollId = searchParams.get("pollId") || getDefaultPoll().id;
+  const pollId = searchParams.get("pollId") || getDefaultPoll()?.id;
+  if (!pollId) {
+    return NextResponse.json({ error: "No project found." }, { status: 404 });
+  }
 
   try {
     const results = calculatePollResults(pollId, true);

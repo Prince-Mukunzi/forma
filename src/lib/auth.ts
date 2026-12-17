@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 
 export function getDataDir(): string {
   if (process.env.DATA_DIR) {
@@ -30,7 +30,7 @@ export function getDataDir(): string {
   return tmpDir;
 }
 
-function getSigningSecret(): string {
+export function getSigningSecret(): string {
   if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16) {
     return process.env.AUTH_SECRET;
   }
@@ -71,6 +71,9 @@ interface SignedPayload {
   sub: string;
   role: "voter" | "admin";
   exp: number;
+  name?: string;
+  email?: string;
+  username?: string;
 }
 
 export function signToken(payload: SignedPayload): string {
@@ -116,6 +119,30 @@ export async function getVoterSession(): Promise<SignedPayload | null> {
 }
 
 export async function getAdminSession(): Promise<SignedPayload | null> {
+  try {
+    const { auth, ensureBetterAuthMigrated } = await import("./better-auth");
+    await ensureBetterAuthMigrated();
+    const baSession = await auth.api.getSession({ headers: await headers() });
+    if (baSession?.user) {
+      const user = baSession.user as {
+        id: string;
+        name?: string;
+        email?: string;
+        username?: string | null;
+      };
+      return {
+        sub: user.id,
+        role: "admin",
+        exp: Date.now() + 1000 * 60 * 60 * 24,
+        name: user.name,
+        email: user.email,
+        username: user.username ?? undefined,
+      };
+    }
+  } catch {
+    // Fall back to legacy signed admin cookie if Better Auth check fails
+  }
+
   const store = await cookies();
   const token = store.get(ADMIN_COOKIE)?.value;
   const verified = verifyToken(token);

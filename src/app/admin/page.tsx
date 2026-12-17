@@ -62,7 +62,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { authClient } from "@/lib/auth-client";
 import {
   Table,
   TableBody,
@@ -105,8 +107,15 @@ const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
 
 export default function AdminDashboardPage() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
-  const [passcode, setPasscode] = useState("");
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authIdentifier, setAuthIdentifier] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authName, setAuthName] = useState("");
+  const [authUsername, setAuthUsername] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const { data: baSession } = authClient.useSession();
 
   const [tab, setTab] = useState<AdminTab>("overview");
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -177,6 +186,9 @@ export default function AdminDashboardPage() {
   const [editMemberEmail, setEditMemberEmail] = useState("");
   const [editMemberPhone, setEditMemberPhone] = useState("");
   const [editSaving, setEditSaving] = useState(false);
+  const [importModalType, setImportModalType] = useState<"respondents" | "questions" | null>(null);
+  const [importRawText, setImportRawText] = useState("");
+  const [importing, setImporting] = useState(false);
   const [inviteTemplate, setInviteTemplate] = useState(
     "Hi {name}, you're invited to {poll}! Open your personal link: {link} and enter PIN: {pin}"
   );
@@ -398,21 +410,56 @@ export default function AdminDashboardPage() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
-    const res = await fetch("/api/admin/auth", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ passcode }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setLoginError(data.error || "Invalid passcode");
+    if (!authIdentifier.trim() || !authPassword) {
+      setLoginError("Username (or email) and password are required.");
       return;
     }
-    setPasscode("");
-    await fetchOverview();
+    setAuthSubmitting(true);
+    try {
+      const identifier = authIdentifier.trim();
+      const res = identifier.includes("@")
+        ? await authClient.signIn.email({ email: identifier, password: authPassword })
+        : await authClient.signIn.username({ username: identifier, password: authPassword });
+
+      if (res.error) {
+        setLoginError(res.error.message || "Invalid credentials.");
+        return;
+      }
+      setAuthPassword("");
+      await fetchOverview();
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleSignUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    if (!authName.trim() || !authUsername.trim() || !authEmail.trim() || authPassword.length < 8) {
+      setLoginError("Enter name, username, email, and a password (8+ characters).");
+      return;
+    }
+    setAuthSubmitting(true);
+    try {
+      const res = await authClient.signUp.email({
+        name: authName.trim(),
+        username: authUsername.trim(),
+        email: authEmail.trim(),
+        password: authPassword,
+      });
+      if (res.error) {
+        setLoginError(res.error.message || "Could not create account.");
+        return;
+      }
+      setAuthPassword("");
+      await fetchOverview();
+    } finally {
+      setAuthSubmitting(false);
+    }
   };
 
   const handleLogout = async () => {
+    await authClient.signOut().catch(() => {});
     await fetch("/api/admin/logout", { method: "POST" });
     setAuthenticated(false);
   };
@@ -626,6 +673,41 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const handleRunImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!poll || !importModalType || !importRawText.trim()) return;
+    setImporting(true);
+    try {
+      const res = await fetch("/api/admin/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pollId: poll.id,
+          type: importModalType,
+          rawText: importRawText,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        pushToast({
+          title: "Import failed",
+          description: data?.error || "Could not parse import data.",
+        });
+        return;
+      }
+      setImportModalType(null);
+      setImportRawText("");
+      await fetchOverview(poll.id);
+      pushToast({
+        title: `Imported ${data.importedCount} ${importModalType}`,
+        description:
+          data.skippedCount > 0 ? `${data.skippedCount} duplicate(s) skipped.` : undefined,
+      });
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const handleAddParticipant = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMemberName.trim() || !poll) return;
@@ -802,7 +884,7 @@ export default function AdminDashboardPage() {
 
   if (!authenticated) {
     return (
-      <div className="min-h-dvh flex items-center justify-center bg-background px-4">
+      <div className="min-h-dvh flex items-center justify-center bg-background px-4 py-8">
         <motion.div
           initial={{ opacity: 0, y: 12, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -810,35 +892,124 @@ export default function AdminDashboardPage() {
           className="w-full max-w-sm"
         >
           <Card className="bg-card border-border">
-            <CardHeader>
-              <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-full border border-border bg-secondary">
-                <AppIcon icon={Shield01Icon} size={18} />
+            <CardHeader className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-secondary">
+                  <AppIcon icon={Shield01Icon} size={18} />
+                </div>
+                <div className="inline-flex rounded-full border border-border bg-background p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("signin");
+                      setLoginError(null);
+                    }}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                      authMode === "signin"
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("signup");
+                      setLoginError(null);
+                    }}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                      authMode === "signup"
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Sign Up
+                  </button>
+                </div>
               </div>
-              <CardTitle className="text-xl">Workspace Login</CardTitle>
-              <CardDescription>
-                Enter your organizer passcode to manage polls, forms, and responses.
-              </CardDescription>
+              <div>
+                <CardTitle className="text-xl">
+                  {authMode === "signin" ? "Workspace Login" : "Create Account"}
+                </CardTitle>
+                <CardDescription>
+                  {authMode === "signin"
+                    ? "Sign in with your username or email and password."
+                    : "Create an organizer account to build and manage projects."}
+                </CardDescription>
+              </div>
             </CardHeader>
             <CardContent>
-              <form onSubmit={handleLogin} className="space-y-4">
-                <Input
-                  type="password"
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Enter organizer passcode"
-                  autoFocus
-                />
-                {loginError && <p className="text-xs text-muted-foreground">{loginError}</p>}
-                <Button type="submit" className="w-full">
-                  Sign In
-                </Button>
-                <Link
-                  href="/"
-                  className="block text-center text-xs text-muted-foreground hover:text-foreground"
-                >
-                  ← Back to Public Form
-                </Link>
-              </form>
+              {authMode === "signin" ? (
+                <form onSubmit={handleLogin} className="space-y-3.5">
+                  <Input
+                    type="text"
+                    value={authIdentifier}
+                    onChange={(e) => setAuthIdentifier(e.target.value)}
+                    placeholder="Username or email"
+                    autoComplete="username"
+                    autoFocus
+                  />
+                  <Input
+                    type="password"
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder="Password"
+                    autoComplete="current-password"
+                  />
+                  {loginError && <p className="text-xs text-destructive">{loginError}</p>}
+                  <Button type="submit" className="w-full" disabled={authSubmitting}>
+                    {authSubmitting ? "Signing in..." : "Sign In"}
+                  </Button>
+                  <Link
+                    href="/"
+                    className="block text-center text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    ← Back to Public Form
+                  </Link>
+                </form>
+              ) : (
+                <form onSubmit={handleSignUp} className="space-y-3">
+                  <Input
+                    type="text"
+                    value={authName}
+                    onChange={(e) => setAuthName(e.target.value)}
+                    placeholder="Full name"
+                    autoFocus
+                  />
+                  <Input
+                    type="text"
+                    value={authUsername}
+                    onChange={(e) => setAuthUsername(e.target.value)}
+                    placeholder="Username"
+                    autoComplete="username"
+                  />
+                  <Input
+                    type="email"
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                    placeholder="Email address"
+                    autoComplete="email"
+                  />
+                  <Input
+                    type="password"
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder="Password (min 8 chars)"
+                    autoComplete="new-password"
+                  />
+                  {loginError && <p className="text-xs text-destructive">{loginError}</p>}
+                  <Button type="submit" className="w-full" disabled={authSubmitting}>
+                    {authSubmitting ? "Creating account..." : "Create Account"}
+                  </Button>
+                  <Link
+                    href="/"
+                    className="block text-center text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    ← Back to Public Form
+                  </Link>
+                </form>
+              )}
             </CardContent>
           </Card>
         </motion.div>
@@ -1107,6 +1278,32 @@ export default function AdminDashboardPage() {
 
           <main className="flex-1 overflow-y-auto p-5 pb-24 lg:p-8 lg:pb-24">
             <AnimatePresence mode="wait">
+              {/* EMPTY STATE WHEN NO PROJECTS EXIST */}
+              {!poll && polls.length === 0 && (
+                <motion.div
+                  key="empty-projects"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="mx-auto my-12 max-w-md"
+                >
+                  <Card className="bg-card border-border p-8 text-center space-y-5">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-border bg-secondary">
+                      <AppIcon icon={Award01Icon} size={22} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <h2 className="font-display text-2xl font-bold">Create your first project</h2>
+                      <p className="text-xs text-muted-foreground">
+                        You don&apos;t have any polls or forms yet. Spin up your first project to start adding questions and respondents.
+                      </p>
+                    </div>
+                    <Button className="w-full" onClick={() => setNewPollModalOpen(true)}>
+                      <AppIcon icon={PlusSignIcon} size={15} />
+                      Create Project
+                    </Button>
+                  </Card>
+                </motion.div>
+              )}
+
               {/* TAB 1: DASHBOARD */}
               {tab === "overview" && overview && poll && (
                 <motion.div
@@ -1420,20 +1617,52 @@ export default function AdminDashboardPage() {
                           Search by name or invite code.
                         </CardDescription>
                       </div>
-                      <div className="relative w-full sm:w-64">
-                        <AppIcon
-                          icon={Search01Icon}
-                          size={14}
-                          animateOnHover={false}
-                          className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
-                        />
-                        <Input
-                          type="text"
-                          value={memberSearch}
-                          onChange={(e) => setMemberSearch(e.target.value)}
-                          placeholder="Search respondents..."
-                          className="bg-background pl-9 text-xs"
-                        />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative w-full sm:w-56">
+                          <AppIcon
+                            icon={Search01Icon}
+                            size={14}
+                            animateOnHover={false}
+                            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                          />
+                          <Input
+                            type="text"
+                            value={memberSearch}
+                            onChange={(e) => setMemberSearch(e.target.value)}
+                            placeholder="Search respondents..."
+                            className="bg-background pl-9 text-xs"
+                          />
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setImportRawText("");
+                            setImportModalType("respondents");
+                          }}
+                        >
+                          <AppIcon icon={PlusSignIcon} size={13} /> Import
+                        </Button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button type="button" variant="outline" size="sm">
+                              <AppIcon icon={Download01Icon} size={13} /> Export
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem asChild>
+                              <a href={`/api/admin/export?pollId=${poll.id}&type=respondents&format=csv`}>
+                                Export CSV
+                              </a>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem asChild>
+                              <a href={`/api/admin/export?pollId=${poll.id}&type=respondents&format=json`}>
+                                Export JSON
+                              </a>
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </div>
                     </CardHeader>
                     <CardContent className="p-0">
@@ -1608,16 +1837,35 @@ export default function AdminDashboardPage() {
                               </p>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <a href={`/api/admin/export?pollId=${poll.id}&format=csv`}>
-                                <Button variant="outline" size="sm">
-                                  <AppIcon icon={Download01Icon} size={14} /> CSV
-                                </Button>
-                              </a>
-                              <a href={`/api/admin/export?pollId=${poll.id}&format=json`}>
-                                <Button variant="outline" size="sm">
-                                  <AppIcon icon={Download01Icon} size={14} /> JSON
-                                </Button>
-                              </a>
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="outline" size="sm">
+                                    <AppIcon icon={Download01Icon} size={14} /> Export
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem asChild>
+                                    <a href={`/api/admin/export?pollId=${poll.id}&type=results&format=csv`}>
+                                      Results Summary (CSV)
+                                    </a>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem asChild>
+                                    <a href={`/api/admin/export?pollId=${poll.id}&type=results&format=json`}>
+                                      Results Summary (JSON)
+                                    </a>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem asChild>
+                                    <a href={`/api/admin/export?pollId=${poll.id}&type=submissions&format=csv`}>
+                                      Individual Ballots (CSV)
+                                    </a>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem asChild>
+                                    <a href={`/api/admin/export?pollId=${poll.id}&type=submissions&format=json`}>
+                                      Individual Ballots (JSON)
+                                    </a>
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
                               <Link href={`/ceremony?poll=${poll.slug}`} target="_blank">
                                 <Button size="sm">
                                   <AppIcon icon={LinkSquare01Icon} size={14} /> Presentation
@@ -2030,6 +2278,112 @@ export default function AdminDashboardPage() {
                       </form>
                     </CardContent>
                   </Card>
+
+                  <Card className="bg-card border-border">
+                    <CardHeader>
+                      <CardTitle className="text-base">Import &amp; Export Data</CardTitle>
+                      <CardDescription>
+                        Back up or bulk-import respondents, form questions, results, and individual ballots.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="grid gap-3 sm:grid-cols-2">
+                      <div className="flex items-center justify-between rounded-2xl border border-border bg-background p-4">
+                        <div>
+                          <p className="text-xs font-semibold text-foreground">Respondents Roster</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {participants.length} people · CSV or JSON
+                          </p>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setImportRawText("");
+                              setImportModalType("respondents");
+                            }}
+                          >
+                            Import
+                          </Button>
+                          <a href={`/api/admin/export?pollId=${poll.id}&type=respondents&format=csv`}>
+                            <Button type="button" variant="secondary" size="sm">
+                              CSV
+                            </Button>
+                          </a>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-2xl border border-border bg-background p-4">
+                        <div>
+                          <p className="text-xs font-semibold text-foreground">Questions &amp; Options</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {questions.length} questions · JSON or CSV
+                          </p>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setImportRawText("");
+                              setImportModalType("questions");
+                            }}
+                          >
+                            Import
+                          </Button>
+                          <a href={`/api/admin/export?pollId=${poll.id}&type=questions&format=json`}>
+                            <Button type="button" variant="secondary" size="sm">
+                              JSON
+                            </Button>
+                          </a>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-2xl border border-border bg-background p-4">
+                        <div>
+                          <p className="text-xs font-semibold text-foreground">Aggregated Results</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Standings &amp; percentages
+                          </p>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <a href={`/api/admin/export?pollId=${poll.id}&type=results&format=csv`}>
+                            <Button type="button" variant="secondary" size="sm">
+                              CSV
+                            </Button>
+                          </a>
+                          <a href={`/api/admin/export?pollId=${poll.id}&type=results&format=json`}>
+                            <Button type="button" variant="secondary" size="sm">
+                              JSON
+                            </Button>
+                          </a>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-2xl border border-border bg-background p-4">
+                        <div>
+                          <p className="text-xs font-semibold text-foreground">Individual Ballots</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {submissions.length} ballots &amp; drafts
+                          </p>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <a href={`/api/admin/export?pollId=${poll.id}&type=submissions&format=csv`}>
+                            <Button type="button" variant="secondary" size="sm">
+                              CSV
+                            </Button>
+                          </a>
+                          <a href={`/api/admin/export?pollId=${poll.id}&type=submissions&format=json`}>
+                            <Button type="button" variant="secondary" size="sm">
+                              JSON
+                            </Button>
+                          </a>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -2142,6 +2496,91 @@ export default function AdminDashboardPage() {
                         Cancel
                       </Button>
                       <Button type="submit">Create Poll</Button>
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Import Data Modal */}
+      <AnimatePresence>
+        {importModalType && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-xs"
+            onClick={() => setImportModalType(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ type: "spring", stiffness: 380, damping: 28 }}
+              className="w-full max-w-lg"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Card className="bg-card border-border">
+                <CardHeader>
+                  <CardTitle className="text-lg">
+                    {importModalType === "respondents"
+                      ? "Import Respondents"
+                      : "Import Questions"}
+                  </CardTitle>
+                  <CardDescription>
+                    {importModalType === "respondents"
+                      ? "Upload a CSV/JSON file or paste one name per line (or Name, Email, Phone CSV)."
+                      : "Upload an exported questions JSON/CSV file or paste one question title per line."}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleRunImport} className="space-y-4">
+                    <div>
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-secondary px-4 py-2 text-xs font-medium text-foreground transition hover:bg-accent">
+                        <input
+                          type="file"
+                          accept=".csv,.json,.txt"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === "string") {
+                                setImportRawText(reader.result);
+                              }
+                            };
+                            reader.readAsText(file);
+                          }}
+                        />
+                        Choose CSV / JSON / TXT file
+                      </label>
+                    </div>
+                    <Textarea
+                      rows={7}
+                      value={importRawText}
+                      onChange={(e) => setImportRawText(e.target.value)}
+                      placeholder={
+                        importModalType === "respondents"
+                          ? "Axel\nDalmand, dalmand@example.com, +15550101\nEsthér"
+                          : "Prayer warrior\nBible wikipedia\nThe Consistency award"
+                      }
+                      className="font-mono text-xs"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setImportModalType(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit" disabled={importing || !importRawText.trim()}>
+                        {importing ? "Importing..." : "Import Now"}
+                      </Button>
                     </div>
                   </form>
                 </CardContent>
