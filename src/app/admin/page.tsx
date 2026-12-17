@@ -117,6 +117,29 @@ export default function AdminDashboardPage() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const { data: baSession } = authClient.useSession();
+  const [currentAdminUser, setCurrentAdminUser] = useState<{
+    name?: string | null;
+    email?: string | null;
+    username?: string | null;
+  } | null>(null);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [acctName, setAcctName] = useState("");
+  const [acctUsername, setAcctUsername] = useState("");
+  const [acctSavingProfile, setAcctSavingProfile] = useState(false);
+  const [acctCurrentPassword, setAcctCurrentPassword] = useState("");
+  const [acctNewPassword, setAcctNewPassword] = useState("");
+  const [acctSavingPassword, setAcctSavingPassword] = useState(false);
+
+  const displayUser = useMemo(() => {
+    const ba = baSession?.user as
+      | { name?: string | null; email?: string | null; username?: string | null }
+      | undefined;
+    return {
+      name: ba?.name || currentAdminUser?.name || "Account",
+      email: ba?.email || currentAdminUser?.email || "",
+      username: ba?.username || currentAdminUser?.username || "",
+    };
+  }, [baSession?.user, currentAdminUser]);
 
   const [tab, setTab] = useState<AdminTab>("overview");
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -316,6 +339,7 @@ export default function AdminDashboardPage() {
       .then((r) => r.json())
       .then((d) => {
         if (d.authenticated) {
+          if (d.user) setCurrentAdminUser(d.user);
           fetchOverview();
         } else {
           setAuthenticated(false);
@@ -466,6 +490,8 @@ export default function AdminDashboardPage() {
         return;
       }
       setAuthPassword("");
+      const me = await fetch("/api/admin/auth").then((r) => r.json()).catch(() => null);
+      if (me?.user) setCurrentAdminUser(me.user);
       await fetchOverview();
     } finally {
       setAuthSubmitting(false);
@@ -492,6 +518,8 @@ export default function AdminDashboardPage() {
         return;
       }
       setAuthPassword("");
+      const me = await fetch("/api/admin/auth").then((r) => r.json()).catch(() => null);
+      if (me?.user) setCurrentAdminUser(me.user);
       await fetchOverview();
     } finally {
       setAuthSubmitting(false);
@@ -501,7 +529,74 @@ export default function AdminDashboardPage() {
   const handleLogout = async () => {
     await authClient.signOut().catch(() => {});
     await fetch("/api/admin/logout", { method: "POST" });
+    setCurrentAdminUser(null);
     setAuthenticated(false);
+  };
+
+  const openAccountSettings = () => {
+    setAcctName(displayUser.name === "Account" ? "" : displayUser.name);
+    setAcctUsername(displayUser.username || "");
+    setAcctCurrentPassword("");
+    setAcctNewPassword("");
+    setAccountModalOpen(true);
+  };
+
+  const handleUpdateProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!acctName.trim()) return;
+    setAcctSavingProfile(true);
+    try {
+      const res = await authClient.updateUser({
+        name: acctName.trim(),
+        ...(acctUsername.trim() ? { username: acctUsername.trim() } : {}),
+      });
+      if (res.error) {
+        pushToast({
+          title: "Profile update failed",
+          description: res.error.message || "Could not update profile.",
+        });
+        return;
+      }
+      setCurrentAdminUser((prev) => ({
+        ...prev,
+        name: acctName.trim(),
+        username: acctUsername.trim() || prev?.username,
+      }));
+      pushToast({ title: "Profile updated", description: acctName.trim() });
+    } finally {
+      setAcctSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!acctCurrentPassword || acctNewPassword.length < 8) {
+      pushToast({
+        title: "Invalid password",
+        description: "Enter your current password and a new password (8+ characters).",
+      });
+      return;
+    }
+    setAcctSavingPassword(true);
+    try {
+      const res = await authClient.changePassword({
+        currentPassword: acctCurrentPassword,
+        newPassword: acctNewPassword,
+        revokeOtherSessions: false,
+      });
+      if (res.error) {
+        pushToast({
+          title: "Password change failed",
+          description: res.error.message || "Could not change password.",
+        });
+        return;
+      }
+      setAcctCurrentPassword("");
+      setAcctNewPassword("");
+      pushToast({ title: "Password updated", description: "Your new password is active." });
+    } finally {
+      setAcctSavingPassword(false);
+    }
   };
 
   const handleCreatePoll = async (e: React.FormEvent) => {
@@ -1251,29 +1346,46 @@ export default function AdminDashboardPage() {
         </div>
       </div>
 
-      <div className="flex items-center justify-between rounded-full px-2 py-2 transition hover:bg-secondary">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-background text-xs font-semibold">
-            {(baSession?.user?.name ?? "OR").slice(0, 2).toUpperCase()}
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-xs font-medium text-foreground">
-              {baSession?.user?.name ?? "Organizer"}
-            </p>
-            <p className="truncate text-[10px] text-muted-foreground">
-              {baSession?.user?.email ?? "Workspace Admin"}
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={handleLogout}
-          title="Sign out"
-          className="text-muted-foreground transition hover:text-foreground"
-        >
-          <AppIcon icon={Logout01Icon} size={15} />
-        </button>
-      </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className="flex w-full items-center justify-between rounded-full px-2.5 py-2 text-left transition hover:bg-secondary"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-background text-xs font-semibold">
+                {displayUser.name.slice(0, 2).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-medium text-foreground">
+                  {displayUser.name}
+                </p>
+                <p className="truncate text-[10px] text-muted-foreground">
+                  {displayUser.username
+                    ? `@${displayUser.username}`
+                    : displayUser.email || "Account"}
+                </p>
+              </div>
+            </div>
+            <AppIcon icon={More01Icon} size={15} className="shrink-0 text-muted-foreground" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="start" className="w-56">
+          <DropdownMenuItem
+            onSelect={() => {
+              if (isMobile) setMobileMenuOpen(false);
+              openAccountSettings();
+            }}
+          >
+            <AppIcon icon={Settings01Icon} size={14} />
+            Account Settings
+          </DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" onSelect={handleLogout}>
+            <AppIcon icon={Logout01Icon} size={14} />
+            Sign Out
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </>
   );
 
@@ -2675,6 +2787,116 @@ export default function AdminDashboardPage() {
                       </Button>
                       <Button type="submit">Create Poll</Button>
                     </div>
+                  </form>
+                </CardContent>
+              </Card>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Account Settings Modal */}
+      <AnimatePresence>
+        {accountModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-xs"
+            onClick={() => setAccountModalOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ type: "spring", stiffness: 380, damping: 28 }}
+              className="w-full max-w-md"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Card className="bg-card border-border">
+                <CardHeader className="flex flex-row items-center justify-between">
+                  <div>
+                    <CardTitle className="text-lg">Account Settings</CardTitle>
+                    <CardDescription>
+                      Update your profile, username, and password.
+                    </CardDescription>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setAccountModalOpen(false)}
+                  >
+                    <AppIcon icon={Cancel01Icon} size={16} />
+                  </Button>
+                </CardHeader>
+                <CardContent className="space-y-6">
+                  <form onSubmit={handleUpdateProfile} className="space-y-3">
+                    <p className="text-xs font-semibold text-foreground">Profile</p>
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-muted-foreground">Full Name</label>
+                      <Input
+                        value={acctName}
+                        onChange={(e) => setAcctName(e.target.value)}
+                        placeholder="Your name"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-muted-foreground">Username</label>
+                      <Input
+                        value={acctUsername}
+                        onChange={(e) => setAcctUsername(e.target.value)}
+                        placeholder="username"
+                      />
+                    </div>
+                    {displayUser.email && (
+                      <div className="space-y-1.5">
+                        <label className="text-xs text-muted-foreground">Email</label>
+                        <Input value={displayUser.email} disabled className="opacity-70" />
+                      </div>
+                    )}
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={acctSavingProfile || !acctName.trim()}
+                    >
+                      {acctSavingProfile ? "Saving..." : "Save Profile"}
+                    </Button>
+                  </form>
+
+                  <form
+                    onSubmit={handleChangePassword}
+                    className="space-y-3 border-t border-border pt-4"
+                  >
+                    <p className="text-xs font-semibold text-foreground">Change Password</p>
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-muted-foreground">Current Password</label>
+                      <Input
+                        type="password"
+                        value={acctCurrentPassword}
+                        onChange={(e) => setAcctCurrentPassword(e.target.value)}
+                        placeholder="Current password"
+                        autoComplete="current-password"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-muted-foreground">New Password</label>
+                      <Input
+                        type="password"
+                        value={acctNewPassword}
+                        onChange={(e) => setAcctNewPassword(e.target.value)}
+                        placeholder="Minimum 8 characters"
+                        autoComplete="new-password"
+                      />
+                    </div>
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      size="sm"
+                      disabled={acctSavingPassword || !acctCurrentPassword || acctNewPassword.length < 8}
+                    >
+                      {acctSavingPassword ? "Updating..." : "Update Password"}
+                    </Button>
                   </form>
                 </CardContent>
               </Card>

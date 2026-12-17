@@ -4,7 +4,17 @@ import { verifyAdminPasscode } from "@/lib/db";
 
 export async function GET() {
   const session = await getAdminSession();
-  return NextResponse.json({ authenticated: Boolean(session) });
+  return NextResponse.json({
+    authenticated: Boolean(session),
+    user: session
+      ? {
+          id: session.sub,
+          name: session.name ?? null,
+          email: session.email ?? null,
+          username: session.username ?? null,
+        }
+      : null,
+  });
 }
 
 export async function POST(request: Request) {
