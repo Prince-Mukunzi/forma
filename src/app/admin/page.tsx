@@ -1097,155 +1097,222 @@ export default function AdminDashboardPage() {
     setMobileMenuOpen(false);
   };
 
-  return (
-    <div className="flex min-h-dvh bg-background text-foreground">
-      {/* Fixed Non-Scrollable Rhea Sidebar */}
-      {sidebarOpen && (
-        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between overflow-hidden px-3 py-4 lg:flex">
-          <div className="space-y-4">
-            <div className="space-y-2 px-1">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-sm font-semibold tracking-tight">Forma Studio</span>
+  const renderSidebarBody = (isMobile: boolean) => (
+    <>
+      <div className="space-y-4">
+        <div className="space-y-2 px-1">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-sm font-semibold tracking-tight">Forma Studio</span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setNewPollModalOpen(true);
+                  if (isMobile) setMobileMenuOpen(false);
+                }}
+                title="New Poll"
+                className="rounded-full p-1 text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+              >
+                <AppIcon icon={PlusSignIcon} size={16} />
+              </button>
+              {isMobile && (
                 <button
                   type="button"
-                  onClick={() => setNewPollModalOpen(true)}
-                  title="New Poll"
+                  onClick={() => setMobileMenuOpen(false)}
+                  title="Close menu"
                   className="rounded-full p-1 text-muted-foreground transition hover:bg-secondary hover:text-foreground"
                 >
-                  <AppIcon icon={PlusSignIcon} size={16} />
+                  <AppIcon icon={Cancel01Icon} size={16} />
                 </button>
-              </div>
-
-              <Select
-                value={poll?.id ?? ""}
-                onValueChange={handleSelectPoll}
-                triggerClassName="bg-secondary text-xs font-medium"
-                options={polls.map((p) => ({ value: p.id, label: p.title }))}
-              />
+              )}
             </div>
+          </div>
 
-            <div className="flex items-center gap-2">
+          <Select
+            value={poll?.id ?? ""}
+            onValueChange={(id) => {
+              handleSelectPoll(id);
+              if (isMobile) setMobileMenuOpen(false);
+            }}
+            triggerClassName="bg-secondary text-xs font-medium"
+            options={polls.map((p) => ({ value: p.id, label: p.title }))}
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setCommandOpen(true);
+              if (isMobile) setMobileMenuOpen(false);
+            }}
+            className="flex flex-1 items-center justify-between rounded-full bg-primary px-4 py-3 text-xs font-semibold text-primary-foreground transition hover:bg-[#E4E4E7] active:scale-[0.98]"
+          >
+            <span className="flex items-center gap-2">
+              <AppIcon icon={Search01Icon} size={14} animateOnHover={false} />
+              Quick Actions
+            </span>
+            <kbd className="rounded-full bg-black/10 px-2 py-0.5 font-mono text-[10px]">
+              ⌘F
+            </kbd>
+          </button>
+          <Link
+            href={`/vote?poll=${encodeURIComponent(poll?.slug ?? "")}&preview=1`}
+            target="_blank"
+            title="Preview Respondent View"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-secondary text-muted-foreground transition hover:text-foreground"
+          >
+            <AppIcon icon={ViewIcon} size={15} />
+          </Link>
+        </div>
+
+        <nav className="space-y-1">
+          {navItems.map((item) => {
+            const active = tab === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setCommandOpen(true)}
-                className="flex flex-1 items-center justify-between rounded-full bg-primary px-4 py-3 text-xs font-semibold text-primary-foreground transition hover:bg-[#E4E4E7] active:scale-[0.98]"
+                onClick={() => selectTab(item.id)}
+                className={`relative flex w-full items-center justify-between gap-2.5 rounded-full px-4 py-3 text-xs font-medium transition ${
+                  active ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+                }`}
               >
-                <span className="flex items-center gap-2">
-                  <AppIcon icon={Search01Icon} size={14} animateOnHover={false} />
-                  Quick Actions
+                {active && !isMobile && (
+                  <motion.span
+                    layoutId="vega-sidebar-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 rounded-full bg-secondary"
+                  />
+                )}
+                {active && isMobile && (
+                  <span className="absolute inset-0 rounded-full bg-secondary" />
+                )}
+                <span className="relative z-10 flex items-center gap-2.5">
+                  <AppIcon icon={item.icon} size={16} />
+                  {item.label}
                 </span>
-                <kbd className="rounded-full bg-black/10 px-2 py-0.5 font-mono text-[10px]">
-                  ⌘F
-                </kbd>
-              </button>
-              <Link
-                href={`/vote?poll=${encodeURIComponent(poll?.slug ?? "")}&preview=1`}
-                target="_blank"
-                title="Preview Respondent View"
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-secondary text-muted-foreground transition hover:text-foreground"
-              >
-                <AppIcon icon={ViewIcon} size={15} />
-              </Link>
-            </div>
-
-            <nav className="space-y-1">
-              {navItems.map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => selectTab(item.id)}
-                    className={`relative flex w-full items-center justify-between gap-2.5 rounded-full px-4 py-3 text-xs font-medium transition ${
-                      active ? "text-foreground" : "text-muted-foreground hover:text-foreground"
-                    }`}
+                {typeof item.badge === "number" && (
+                  <Badge
+                    variant={active ? "outline" : "secondary"}
+                    className="relative z-10 px-2 py-0.5 font-mono text-[10px] tabular-nums"
                   >
-                    {active && (
-                      <motion.span
-                        layoutId="vega-sidebar-pill"
-                        transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                        className="absolute inset-0 rounded-full bg-secondary"
-                      />
-                    )}
-                    <span className="relative z-10 flex items-center gap-2.5">
-                      <AppIcon icon={item.icon} size={16} />
-                      {item.label}
-                    </span>
-                    {typeof item.badge === "number" && (
-                      <Badge
-                        variant={active ? "outline" : "secondary"}
-                        className="relative z-10 px-2 py-0.5 font-mono text-[10px] tabular-nums"
-                      >
-                        {item.badge}
-                      </Badge>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-
-            <div className="space-y-1 border-t border-border pt-3.5">
-              <p className="px-3.5 pb-1 text-[11px] font-medium text-muted-foreground">Controls</p>
-              <button
-                type="button"
-                onClick={handleTogglePollStatus}
-                className="flex w-full items-center gap-2.5 rounded-full px-4 py-3 text-xs font-medium text-muted-foreground transition hover:bg-secondary hover:text-foreground"
-              >
-                <AppIcon
-                  icon={poll?.status === "open" ? SquareLock02Icon : SquareUnlock02Icon}
-                  size={16}
-                />
-                {poll?.status === "open" ? "Close Poll" : "Reopen Poll"}
+                    {item.badge}
+                  </Badge>
+                )}
               </button>
+            );
+          })}
+        </nav>
 
-              <button
-                type="button"
-                onClick={copyPollShareLink}
-                className="flex w-full items-center gap-2.5 rounded-full px-4 py-3 text-xs font-medium text-muted-foreground transition hover:bg-secondary hover:text-foreground"
-              >
-                <AppIcon
-                  icon={copiedId === "poll-link" ? Tick02Icon : Copy01Icon}
-                  size={16}
-                />
-                {copiedId === "poll-link" ? "Link Copied" : "Copy Public Link"}
-              </button>
+        <div className="space-y-1 border-t border-border pt-3.5">
+          <p className="px-3.5 pb-1 text-[11px] font-medium text-muted-foreground">Controls</p>
+          <button
+            type="button"
+            onClick={() => {
+              handleTogglePollStatus();
+              if (isMobile) setMobileMenuOpen(false);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-full px-4 py-3 text-xs font-medium text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+          >
+            <AppIcon
+              icon={poll?.status === "open" ? SquareLock02Icon : SquareUnlock02Icon}
+              size={16}
+            />
+            {poll?.status === "open" ? "Close Poll" : "Reopen Poll"}
+          </button>
 
-              <button
-                type="button"
-                onClick={handleLaunchCeremony}
-                className="flex w-full items-center gap-2.5 rounded-full px-4 py-3 text-xs font-medium text-muted-foreground transition hover:bg-secondary hover:text-foreground"
-              >
-                <AppIcon icon={LinkSquare01Icon} size={16} />
-                Presentation Mode
-              </button>
-            </div>
+          <button
+            type="button"
+            onClick={() => {
+              copyPollShareLink();
+              if (isMobile) setMobileMenuOpen(false);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-full px-4 py-3 text-xs font-medium text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+          >
+            <AppIcon
+              icon={copiedId === "poll-link" ? Tick02Icon : Copy01Icon}
+              size={16}
+            />
+            {copiedId === "poll-link" ? "Link Copied" : "Copy Public Link"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              handleLaunchCeremony();
+              if (isMobile) setMobileMenuOpen(false);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-full px-4 py-3 text-xs font-medium text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+          >
+            <AppIcon icon={LinkSquare01Icon} size={16} />
+            Presentation Mode
+          </button>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between rounded-full px-2 py-2 transition hover:bg-secondary">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-background text-xs font-semibold">
+            {(baSession?.user?.name ?? "OR").slice(0, 2).toUpperCase()}
           </div>
-
-          <div className="flex items-center justify-between rounded-full px-2 py-2 transition hover:bg-secondary">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-background text-xs font-semibold">
-                OR
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-xs font-medium text-foreground">Organizer</p>
-                <p className="truncate text-[10px] text-muted-foreground">Workspace Admin</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              title="Sign out"
-              className="text-muted-foreground transition hover:text-foreground"
-            >
-              <AppIcon icon={Logout01Icon} size={15} />
-            </button>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-medium text-foreground">
+              {baSession?.user?.name ?? "Organizer"}
+            </p>
+            <p className="truncate text-[10px] text-muted-foreground">
+              {baSession?.user?.email ?? "Workspace Admin"}
+            </p>
           </div>
+        </div>
+        <button
+          type="button"
+          onClick={handleLogout}
+          title="Sign out"
+          className="text-muted-foreground transition hover:text-foreground"
+        >
+          <AppIcon icon={Logout01Icon} size={15} />
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="flex h-dvh overflow-hidden bg-background text-foreground">
+      {/* Fixed Non-Scrollable Rhea Sidebar (Desktop) */}
+      {sidebarOpen && (
+        <aside className="hidden h-full w-64 shrink-0 flex-col justify-between overflow-hidden px-3 py-4 lg:flex">
+          {renderSidebarBody(false)}
         </aside>
       )}
 
+      {/* Mobile Slide-Over Sheet Sidebar (shadcn behavior) */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <motion.aside
+              initial={{ x: "-100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "-100%" }}
+              transition={{ type: "spring", stiffness: 380, damping: 34 }}
+              className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col justify-between overflow-y-auto border-r border-border bg-background px-3 py-4 shadow-2xl"
+            >
+              {renderSidebarBody(true)}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Inset Rhea Main Panel */}
-      <div className="flex min-w-0 flex-1 flex-col lg:p-2">
-        <div className="flex flex-1 flex-col overflow-hidden bg-card lg:rounded-3xl lg:border lg:border-border">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:p-2">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card lg:rounded-3xl lg:border lg:border-border">
           <header className="flex h-12 items-center justify-between border-b border-border px-4 lg:px-6">
             <div className="flex items-center gap-3">
               <button
@@ -1335,39 +1402,6 @@ export default function AdminDashboardPage() {
               <ThemeToggle />
             </div>
           </header>
-
-          {mobileMenuOpen && (
-            <div className="space-y-2 border-b border-border bg-card p-3 lg:hidden">
-              <Select
-                size="sm"
-                value={poll?.id ?? ""}
-                onValueChange={handleSelectPoll}
-                options={polls.map((p) => ({ value: p.id, label: p.title }))}
-              />
-              <div className="space-y-1">
-                {navItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => selectTab(item.id)}
-                    className={`flex w-full items-center justify-between gap-2.5 rounded-full px-3 py-2 text-xs font-medium ${
-                      tab === item.id ? "bg-background text-foreground" : "text-muted-foreground"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <AppIcon icon={item.icon} size={15} />
-                      {item.label}
-                    </span>
-                    {typeof item.badge === "number" && (
-                      <Badge variant="secondary" className="px-2 py-0.5 font-mono text-[10px] tabular-nums">
-                        {item.badge}
-                      </Badge>
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
 
           <main className="flex-1 overflow-y-auto p-5 pb-24 lg:p-8 lg:pb-24">
             <AnimatePresence mode="wait">
