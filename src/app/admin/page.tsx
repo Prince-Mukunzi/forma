@@ -1275,8 +1275,24 @@ export default function AdminDashboardPage() {
                 <>
                   <button
                     type="button"
+                    onClick={handleTogglePollStatus}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-[11px] font-medium transition ${
+                      poll.status === "open"
+                        ? "border-border bg-secondary text-foreground hover:bg-accent"
+                        : "border-primary bg-primary text-primary-foreground"
+                    }`}
+                  >
+                    <AppIcon
+                      icon={poll.status === "open" ? SquareLock02Icon : SquareUnlock02Icon}
+                      size={12}
+                      animateOnHover={false}
+                    />
+                    <span>{poll.status === "open" ? "Close" : "Open"}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={copyPollShareLink}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:bg-accent"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-3.5 py-2 text-[11px] font-medium text-foreground transition hover:bg-accent"
                   >
                     <AppIcon
                       icon={copiedId === "poll-link" ? Tick02Icon : Copy01Icon}

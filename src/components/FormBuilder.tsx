@@ -331,7 +331,7 @@ export function FormBuilder({
       <Card className="bg-card border-border p-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-full border border-border bg-background p-0.5 text-xs">
+            <div className="inline-flex rounded-full border border-border bg-background p-1 text-xs">
               {(
                 [
                   { id: "split", label: "Split View" },
@@ -343,9 +343,9 @@ export function FormBuilder({
                   key={v.id}
                   type="button"
                   onClick={() => setViewMode(v.id)}
-                  className={`rounded-full px-3.5 py-1 font-medium transition ${
+                  className={`rounded-full px-4 py-2 font-medium transition ${
                     viewMode === v.id
-                      ? "bg-background text-foreground"
+                      ? "bg-secondary text-foreground"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -400,33 +400,6 @@ export function FormBuilder({
             <Button type="button" variant="outline" size="sm" onClick={handleCopyPublicUrl}>
               <AppIcon icon={copiedLink ? Tick02Icon : Copy01Icon} size={14} />
               {copiedLink ? "Copied Link" : "Copy Link"}
-            </Button>
-
-            <a href={`/vote?poll=${poll.slug}&preview=1`} target="_blank" rel="noreferrer">
-              <Button type="button" variant="outline" size="sm">
-                <AppIcon icon={LinkSquare01Icon} size={14} />
-                Preview
-              </Button>
-            </a>
-
-            <a href={`/vote?poll=${poll.slug}`} target="_blank" rel="noreferrer">
-              <Button type="button" variant="outline" size="sm">
-                <AppIcon icon={LinkSquare01Icon} size={14} />
-                Open Live
-              </Button>
-            </a>
-
-            <Button
-              type="button"
-              size="sm"
-              variant={poll.status === "open" ? "secondary" : "default"}
-              onClick={handleMakePublic}
-            >
-              <AppIcon
-                icon={poll.status === "open" ? SquareLock02Icon : Globe02Icon}
-                size={14}
-              />
-              {poll.status === "open" ? "Public (Close)" : "Make Public"}
             </Button>
           </div>
         </div>
