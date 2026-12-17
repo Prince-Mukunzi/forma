@@ -1091,10 +1091,72 @@ export async function getAdminOverview(pollId?: string | null) {
   const participants = await listParticipantsAdmin(poll.id);
   const questions = await listQuestionsWithOptions(poll.id);
 
-  const total = participants.length;
-  const completed = participants.filter((p) => p.voting_status === "completed").length;
-  const inProgress = participants.filter((p) => p.voting_status === "in_progress").length;
-  const notStarted = participants.filter((p) => p.voting_status === "not_started").length;
+  // Compute answered count per participant from completed submissions and in-progress drafts
+  const sessionDraftRows = (await db.queryAll(
+    `SELECT participant_id, draft_answers FROM voting_sessions WHERE poll_id = ?`,
+    [poll.id]
+  )) as { participant_id: string; draft_answers: string }[];
+
+  const draftCountByParticipant = new Map<string, number>();
+  for (const row of sessionDraftRows) {
+    try {
+      const parsed = JSON.parse(row.draft_answers || "{}") as Record<
+        string,
+        {
+          option_id?: string | null;
+          option_ids?: string[] | null;
+          text_value?: string | null;
+          rating_value?: number | null;
+        }
+      >;
+      let count = 0;
+      for (const ans of Object.values(parsed)) {
+        if (
+          ans?.option_id ||
+          (Array.isArray(ans?.option_ids) && ans.option_ids.length > 0) ||
+          (typeof ans?.text_value === "string" && ans.text_value.trim().length > 0) ||
+          typeof ans?.rating_value === "number"
+        ) {
+          count += 1;
+        }
+      }
+      draftCountByParticipant.set(row.participant_id, count);
+    } catch {
+      // ignore malformed draft JSON
+    }
+  }
+
+  const submittedCountRows = (await db.queryAll(
+    `SELECT s.participant_id, COUNT(DISTINCT a.question_id) as cnt
+     FROM poll_submissions s
+     JOIN submission_answers a ON a.submission_id = s.id
+     WHERE s.poll_id = ? AND s.participant_id IS NOT NULL
+     GROUP BY s.participant_id`,
+    [poll.id]
+  )) as { participant_id: string; cnt: number }[];
+
+  const submittedCountByParticipant = new Map<string, number>(
+    submittedCountRows.map((r) => [r.participant_id, Number(r.cnt) || 0])
+  );
+
+  const enrichedParticipants: ParticipantAdmin[] = participants.map((p) => {
+    const answered_count =
+      p.voting_status === "completed"
+        ? submittedCountByParticipant.get(p.id) ?? questions.length
+        : p.voting_status === "in_progress"
+          ? draftCountByParticipant.get(p.id) ?? 0
+          : 0;
+    return {
+      ...p,
+      answered_count,
+      total_questions: questions.length,
+    };
+  });
+
+  const total = enrichedParticipants.length;
+  const completed = enrichedParticipants.filter((p) => p.voting_status === "completed").length;
+  const inProgress = enrichedParticipants.filter((p) => p.voting_status === "in_progress").length;
+  const notStarted = enrichedParticipants.filter((p) => p.voting_status === "not_started").length;
   const subRow = (await db.queryOne("SELECT COUNT(*) as cnt FROM poll_submissions WHERE poll_id = ?", [poll.id])) as { cnt: number };
 
   return {
@@ -1116,7 +1178,7 @@ export async function getAdminOverview(pollId?: string | null) {
       completion_percentage: total > 0 ? Math.round((completed / total) * 100) : 0,
       total_submissions: subRow.cnt,
     },
-    participants,
+    participants: enrichedParticipants,
     questions,
   };
 }
@@ -1647,8 +1709,36 @@ export async function calculatePollResults(
     total_submissions: 0,
   };
 
-  // Compute MVP (person/option voted by the most people across all choice questions)
-  const mvpTally = new Map<string, { name: string; votes: number }>();
+  // Compute Top 5 MVPs (persons/options voted most across all choice questions, with per-question breakdown)
+  const mvpTally = new Map<
+    string,
+    {
+      name: string;
+      votes: number;
+      byQuestion: Map<string, { question_id: string; question_title: string; votes: number }>;
+    }
+  >();
+
+  const recordMvpVote = (label: string, qId: string, qTitle: string) => {
+    const clean = label.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    const prev = mvpTally.get(key) ?? {
+      name: clean,
+      votes: 0,
+      byQuestion: new Map(),
+    };
+    prev.votes += 1;
+    const qEntry = prev.byQuestion.get(qId) ?? {
+      question_id: qId,
+      question_title: qTitle,
+      votes: 0,
+    };
+    qEntry.votes += 1;
+    prev.byQuestion.set(qId, qEntry);
+    mvpTally.set(key, prev);
+  };
+
   for (const q of questions) {
     if (q.question_type !== "single_choice" && q.question_type !== "multiple_choice") continue;
     const optById = new Map(q.options.map((o) => [o.id, o.label]));
@@ -1656,23 +1746,13 @@ export async function calculatePollResults(
     for (const a of qAnswers) {
       if (q.question_type === "single_choice" && a.option_id) {
         const label = optById.get(a.option_id);
-        if (label) {
-          const key = label.trim().toLowerCase();
-          const prev = mvpTally.get(key) ?? { name: label.trim(), votes: 0 };
-          prev.votes += 1;
-          mvpTally.set(key, prev);
-        }
+        if (label) recordMvpVote(label, q.id, q.title);
       } else if (q.question_type === "multiple_choice" && a.option_ids_json) {
         try {
           const ids = JSON.parse(a.option_ids_json) as string[];
           for (const id of ids) {
             const label = optById.get(id);
-            if (label) {
-              const key = label.trim().toLowerCase();
-              const prev = mvpTally.get(key) ?? { name: label.trim(), votes: 0 };
-              prev.votes += 1;
-              mvpTally.set(key, prev);
-            }
+            if (label) recordMvpVote(label, q.id, q.title);
           }
         } catch {
           // ignore
@@ -1680,7 +1760,16 @@ export async function calculatePollResults(
       }
     }
   }
-  const mvpTop = Array.from(mvpTally.values()).sort((a, b) => b.votes - a.votes)[0] ?? null;
+
+  const topMvps = Array.from(mvpTally.values())
+    .sort((a, b) => b.votes - a.votes)
+    .slice(0, 5)
+    .map((entry) => ({
+      name: entry.name,
+      votes: entry.votes,
+      breakdown: Array.from(entry.byQuestion.values()).sort((a, b) => b.votes - a.votes),
+    }));
+  const mvpTop = topMvps[0] ?? null;
 
   const wrappedStats: PollWrappedStats = {
     total_participants: safeOverview.total_participants,
@@ -1689,6 +1778,7 @@ export async function calculatePollResults(
     total_answers_cast: answers.length,
     participation_percentage: safeOverview.completion_percentage,
     most_nominated_member: mvpTop ? { name: mvpTop.name, nominations: mvpTop.votes } : null,
+    top_mvps: topMvps,
     most_competitive_question: mostCompetitive,
     closest_result: closestResult,
     most_unanimous_question: mostUnanimous,

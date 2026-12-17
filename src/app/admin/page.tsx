@@ -177,6 +177,7 @@ export default function AdminDashboardPage() {
   const [resultsView, setResultsView] = useState<"standings" | "submissions">("standings");
   const [resultsSearch, setResultsSearch] = useState("");
   const [expandedZeroIds, setExpandedZeroIds] = useState<Record<string, boolean>>({});
+  const [expandedMvpName, setExpandedMvpName] = useState<string | null>(null);
   const [hideAnswers, setHideAnswers] = useState<boolean>(false);
 
   useEffect(() => {
@@ -788,7 +789,7 @@ export default function AdminDashboardPage() {
       });
       if (res.ok) {
         setEditingParticipant(null);
-        await fetchOverview(poll.id);
+        await Promise.all([fetchOverview(poll.id), fetchResults(poll.id)]);
         pushToast({
           title: "Respondent updated",
           description: editMemberName.trim(),
@@ -1656,13 +1657,94 @@ export default function AdminDashboardPage() {
                       }
                       sub={
                         hideAnswers
-                          ? "Discreet mode active"
+                          ? "Click Hide Answers to reveal"
                           : results?.wrapped_stats.most_nominated_member
                           ? `${results.wrapped_stats.most_nominated_member.nominations} total votes`
                           : "Waiting for votes"
                       }
                     />
                   </div>
+
+                  {/* Top 5 MVPs Leaderboard with Breakdown */}
+                  {(results?.wrapped_stats.top_mvps?.length ?? 0) > 0 && (
+                    <Card className="bg-card border-border">
+                      <CardHeader className="pb-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <CardTitle className="text-base">Top 5 MVPs</CardTitle>
+                            <CardDescription>
+                              Click any MVP to see how many times they were voted and in which questions.
+                            </CardDescription>
+                          </div>
+                          {hideAnswers && (
+                            <Badge variant="outline" className="text-[11px]">
+                              Names hidden
+                            </Badge>
+                          )}
+                        </div>
+                      </CardHeader>
+                      <CardContent className="space-y-2">
+                        {(results?.wrapped_stats.top_mvps ?? []).map((mvp, rankIdx) => {
+                          const isExpanded = !hideAnswers && expandedMvpName === mvp.name;
+                          return (
+                            <div
+                              key={mvp.name}
+                              className="rounded-2xl border border-border bg-background/60 transition"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (hideAnswers) return;
+                                  setExpandedMvpName(isExpanded ? null : mvp.name);
+                                }}
+                                className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left"
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-secondary font-mono text-xs font-semibold">
+                                    {rankIdx + 1}
+                                  </span>
+                                  <span
+                                    className={`truncate text-sm font-medium ${
+                                      hideAnswers ? "select-none blur-sm" : ""
+                                    }`}
+                                  >
+                                    {hideAnswers ? "Hidden MVP" : mvp.name}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <Badge variant="secondary" className="font-mono text-xs">
+                                    {mvp.votes} {mvp.votes === 1 ? "vote" : "votes"}
+                                  </Badge>
+                                  {!hideAnswers && (
+                                    <span className="text-xs text-muted-foreground">
+                                      {isExpanded ? "Hide" : "Breakdown"}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                              {isExpanded && mvp.breakdown.length > 0 && (
+                                <div className="border-t border-border px-4 py-3 space-y-1.5">
+                                  {mvp.breakdown.map((b) => (
+                                    <div
+                                      key={b.question_id}
+                                      className="flex items-center justify-between gap-3 text-xs"
+                                    >
+                                      <span className="truncate text-muted-foreground">
+                                        {b.question_title}
+                                      </span>
+                                      <span className="shrink-0 font-mono font-medium">
+                                        {b.votes} {b.votes === 1 ? "vote" : "votes"}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </CardContent>
+                    </Card>
+                  )}
 
                   {poll.identity_mode !== "full_anonymous" && (
                     <div className="space-y-3">
@@ -1739,6 +1821,7 @@ export default function AdminDashboardPage() {
                                 <TableHead>Respondent</TableHead>
                                 <TableHead>Invite Code</TableHead>
                                 <TableHead>Status</TableHead>
+                                <TableHead>Answered</TableHead>
                                 <TableHead>PIN</TableHead>
                                 <TableHead className="text-right">Actions</TableHead>
                               </TableRow>
@@ -1766,6 +1849,9 @@ export default function AdminDashboardPage() {
                                   </TableCell>
                                   <TableCell>
                                     <StatusBadge status={p.voting_status} />
+                                  </TableCell>
+                                  <TableCell className="font-mono text-xs text-muted-foreground">
+                                    {p.answered_count ?? 0}/{p.total_questions ?? questions.length}
                                   </TableCell>
                                   <TableCell className="font-mono text-xs text-muted-foreground">
                                     {p.pin_display}
@@ -1985,6 +2071,7 @@ export default function AdminDashboardPage() {
                         <TableHeader>
                           <TableRow className="border-border">
                             <TableHead>Name</TableHead>
+                            <TableHead>Email</TableHead>
                             <TableHead>Invite Code</TableHead>
                             <TableHead>PIN</TableHead>
                             <TableHead>Status</TableHead>
@@ -1999,6 +2086,9 @@ export default function AdminDashboardPage() {
                               className="cursor-pointer border-border"
                             >
                               <TableCell className="font-medium">{p.name}</TableCell>
+                              <TableCell className="text-xs text-muted-foreground">
+                                {p.email || "—"}
+                              </TableCell>
                               <TableCell className="font-mono text-xs text-muted-foreground">
                                 {p.invite_code}
                               </TableCell>
@@ -2125,33 +2215,14 @@ export default function AdminDashboardPage() {
                   transition={{ type: "spring", stiffness: 360, damping: 32 }}
                   className="space-y-6"
                 >
-                  {hideAnswers ? (
-                    <Card className="bg-card border-border p-12 text-center">
-                      <AppIcon
-                        icon={SquareLock02Icon}
-                        size={32}
-                        className="mx-auto text-muted-foreground"
-                      />
-                      <h2 className="mt-4 font-display text-xl font-semibold">
-                        Answers &amp; results are hidden
-                      </h2>
-                      <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
-                        Discreet mode is active so participants near your screen cannot see live
-                        standings, vote counts, or individual selections.
-                      </p>
-                      <Button className="mt-6" variant="outline" onClick={toggleHideAnswers}>
-                        <AppIcon icon={ViewIcon} size={14} />
-                        Reveal Answers
-                      </Button>
-                    </Card>
-                  ) : (
-                    results && (() => {
+                  {results && (() => {
                       const qFilter = resultsSearch.trim().toLowerCase();
                       const filteredQuestions = results.questions.filter(
                         (q) =>
                           !qFilter ||
                           q.title.toLowerCase().includes(qFilter) ||
-                          q.winners.some((w) => w.label.toLowerCase().includes(qFilter))
+                          (!hideAnswers &&
+                            q.winners.some((w) => w.label.toLowerCase().includes(qFilter)))
                       );
 
                       return (
@@ -2248,15 +2319,100 @@ export default function AdminDashboardPage() {
                             <Card className="bg-card border-border p-4">
                               <p className="text-[11px] text-muted-foreground">MVP (Most Voted)</p>
                               <p className="mt-1 truncate font-display text-lg font-bold">
-                                {results.wrapped_stats.most_nominated_member?.name ?? "—"}
+                                {hideAnswers
+                                  ? "Hidden"
+                                  : results.wrapped_stats.most_nominated_member?.name ?? "—"}
                               </p>
                               <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                {results.wrapped_stats.most_nominated_member
-                                  ? `${results.wrapped_stats.most_nominated_member.nominations} total votes`
-                                  : "Waiting for votes"}
+                                {hideAnswers
+                                  ? "MVPs & answers hidden"
+                                  : results.wrapped_stats.most_nominated_member
+                                    ? `${results.wrapped_stats.most_nominated_member.nominations} total votes`
+                                    : "Waiting for votes"}
                               </p>
                             </Card>
                           </div>
+
+                          {/* Top 5 MVPs with Breakdown */}
+                          {(results.wrapped_stats.top_mvps?.length ?? 0) > 0 && (
+                            <Card className="bg-card border-border">
+                              <CardHeader className="pb-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <CardTitle className="text-base">Top 5 MVPs</CardTitle>
+                                    <CardDescription>
+                                      Breakdown of total votes and where each MVP was voted.
+                                    </CardDescription>
+                                  </div>
+                                  {hideAnswers && (
+                                    <Badge variant="outline" className="text-[11px]">
+                                      Hidden
+                                    </Badge>
+                                  )}
+                                </div>
+                              </CardHeader>
+                              <CardContent className="space-y-2">
+                                {(results.wrapped_stats.top_mvps ?? []).map((mvp, rankIdx) => {
+                                  const isExpanded = !hideAnswers && expandedMvpName === mvp.name;
+                                  return (
+                                    <div
+                                      key={mvp.name}
+                                      className="rounded-2xl border border-border bg-background/60 transition"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (hideAnswers) return;
+                                          setExpandedMvpName(isExpanded ? null : mvp.name);
+                                        }}
+                                        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left"
+                                      >
+                                        <div className="flex items-center gap-3 min-w-0">
+                                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-secondary font-mono text-xs font-semibold">
+                                            {rankIdx + 1}
+                                          </span>
+                                          <span
+                                            className={`truncate text-sm font-medium ${
+                                              hideAnswers ? "select-none blur-sm" : ""
+                                            }`}
+                                          >
+                                            {hideAnswers ? "Hidden MVP" : mvp.name}
+                                          </span>
+                                        </div>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          <Badge variant="secondary" className="font-mono text-xs">
+                                            {mvp.votes} {mvp.votes === 1 ? "vote" : "votes"}
+                                          </Badge>
+                                          {!hideAnswers && (
+                                            <span className="text-xs text-muted-foreground">
+                                              {isExpanded ? "Hide" : "Breakdown"}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </button>
+                                      {isExpanded && mvp.breakdown.length > 0 && (
+                                        <div className="border-t border-border px-4 py-3 space-y-1.5">
+                                          {mvp.breakdown.map((b) => (
+                                            <div
+                                              key={b.question_id}
+                                              className="flex items-center justify-between gap-3 text-xs"
+                                            >
+                                              <span className="truncate text-muted-foreground">
+                                                {b.question_title}
+                                              </span>
+                                              <span className="shrink-0 font-mono font-medium">
+                                                {b.votes} {b.votes === 1 ? "vote" : "votes"}
+                                              </span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </CardContent>
+                            </Card>
+                          )}
 
                           {/* Sub-view Switcher & Search */}
                           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2319,7 +2475,7 @@ export default function AdminDashboardPage() {
                                         </Badge>
                                       </div>
 
-                                      {q.winners.length > 0 && (
+                                      {!hideAnswers && q.winners.length > 0 && (
                                         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-background/70 px-3 py-2">
                                           <Badge variant="secondary" className="text-[10px]">
                                             {q.is_tie ? "Tie" : "Leader"}
@@ -2333,7 +2489,7 @@ export default function AdminDashboardPage() {
                                         </div>
                                       )}
 
-                                      {q.average_rating !== null && (
+                                      {!hideAnswers && q.average_rating !== null && (
                                         <CardDescription className="pt-1">
                                           Average rating: {q.average_rating} / 5
                                         </CardDescription>
@@ -2341,7 +2497,12 @@ export default function AdminDashboardPage() {
                                     </CardHeader>
 
                                     <CardContent className="space-y-3">
-                                      {q.standings.length > 0 && nonZero.length === 0 && !showAll ? (
+                                      {hideAnswers ? (
+                                        <div className="rounded-2xl border border-border bg-background/60 px-3 py-3 text-xs text-muted-foreground">
+                                          Answers hidden — {q.total_responses}{" "}
+                                          {q.total_responses === 1 ? "vote" : "votes"} recorded.
+                                        </div>
+                                      ) : q.standings.length > 0 && nonZero.length === 0 && !showAll ? (
                                         <p className="text-xs text-muted-foreground">
                                           No votes cast yet.
                                         </p>
@@ -2363,7 +2524,7 @@ export default function AdminDashboardPage() {
                                         </div>
                                       )}
 
-                                      {zeroCount > 0 && (
+                                      {!hideAnswers && zeroCount > 0 && (
                                         <button
                                           type="button"
                                           onClick={() =>
@@ -2380,7 +2541,7 @@ export default function AdminDashboardPage() {
                                         </button>
                                       )}
 
-                                      {q.text_responses.length > 0 && (
+                                      {!hideAnswers && q.text_responses.length > 0 && (
                                         <div className="max-h-48 space-y-2 overflow-y-auto pr-1 [scrollbar-width:thin]">
                                           {q.text_responses.map((tr) => (
                                             <div
@@ -2474,8 +2635,7 @@ export default function AdminDashboardPage() {
                           )}
                         </div>
                       );
-                    })()
-                  )}
+                    })()}
                 </motion.div>
               )}
 

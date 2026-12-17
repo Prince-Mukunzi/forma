@@ -158,6 +158,8 @@ export interface ParticipantAdmin {
   started_at: string | null;
   completed_at: string | null;
   created_at: string;
+  answered_count?: number;
+  total_questions?: number;
 }
 
 export interface QuestionOption {
@@ -238,6 +240,18 @@ export interface QuestionResult {
   average_rating: number | null;
 }
 
+export interface MvpBreakdownEntry {
+  question_id: string;
+  question_title: string;
+  votes: number;
+}
+
+export interface MvpLeaderEntry {
+  name: string;
+  votes: number;
+  breakdown: MvpBreakdownEntry[];
+}
+
 export interface PollWrappedStats {
   total_participants: number;
   total_submissions: number;
@@ -245,6 +259,7 @@ export interface PollWrappedStats {
   total_answers_cast: number;
   participation_percentage: number;
   most_nominated_member: { name: string; nominations: number } | null;
+  top_mvps?: MvpLeaderEntry[];
   most_competitive_question: { title: string; margin: number; total_votes: number } | null;
   closest_result: { title: string; winner_votes: number; runner_up_votes: number } | null;
   most_unanimous_question: { title: string; winner_name: string; percentage: number } | null;
