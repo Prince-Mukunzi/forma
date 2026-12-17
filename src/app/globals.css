@@ -152,6 +152,16 @@ a[href] {
   cursor: pointer;
 }
 
+/* Hide scrollbars everywhere while preserving scrolling */
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
