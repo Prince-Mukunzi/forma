@@ -303,6 +303,21 @@ export function FormBuilder({
     await onRefresh();
   };
 
+  const handleMoveToPosition = async (fromIndex: number, targetPositionOneBased: number) => {
+    const clamped = Math.min(Math.max(1, targetPositionOneBased), questions.length);
+    const targetIndex = clamped - 1;
+    if (targetIndex === fromIndex) return;
+    const reordered = [...questions];
+    const [moved] = reordered.splice(fromIndex, 1);
+    reordered.splice(targetIndex, 0, moved);
+    await fetch("/api/admin/categories/reorder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderedIds: reordered.map((q) => q.id) }),
+    });
+    await onRefresh();
+  };
+
   const handleDeleteQuestion = async (id: string) => {
     await fetch(`/api/admin/categories/${id}`, { method: "DELETE" });
     await onRefresh();
@@ -473,9 +488,24 @@ export function FormBuilder({
                     >
                       <CardContent className="p-5 space-y-4">
                         <div className="flex flex-wrap items-start gap-3">
-                          <Badge variant="outline" className="mt-1.5 font-mono text-[11px]">
-                            Q{idx + 1}
-                          </Badge>
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            title="Jump to position"
+                            className="mt-0.5"
+                          >
+                            <Select
+                              size="sm"
+                              value={String(idx + 1)}
+                              onValueChange={(val) =>
+                                handleMoveToPosition(idx, Number(val))
+                              }
+                              options={questions.map((_, posIdx) => ({
+                                value: String(posIdx + 1),
+                                label: `Q${posIdx + 1}`,
+                              }))}
+                              className="min-w-[68px] font-mono text-[11px]"
+                            />
+                          </div>
 
                           <div className="flex-1 min-w-[200px] space-y-2">
                             <Input
