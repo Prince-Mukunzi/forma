@@ -5,12 +5,41 @@ import { username } from "better-auth/plugins";
 import { getSigningSecret } from "./auth";
 import { getRawDb } from "./db";
 
+function resolveBaseUrl(): string {
+  if (process.env.BETTER_AUTH_URL) return process.env.BETTER_AUTH_URL;
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  }
+  if (process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL}`;
+  }
+  return "http://localhost:3000";
+}
+
+function resolveTrustedOrigins(): string[] {
+  const origins = new Set<string>(["http://localhost:3000", "https://*.vercel.app"]);
+  if (process.env.BETTER_AUTH_URL) origins.add(process.env.BETTER_AUTH_URL);
+  if (process.env.VERCEL_URL) origins.add(`https://${process.env.VERCEL_URL}`);
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    origins.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  }
+  return Array.from(origins);
+}
+
 export const auth = betterAuth({
   database: getRawDb(),
+  baseURL: resolveBaseUrl(),
+  trustedOrigins: resolveTrustedOrigins(),
   secret: process.env.BETTER_AUTH_SECRET || getSigningSecret(),
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: false,
+  },
+  session: {
+    cookieCache: {
+      enabled: true,
+      maxAge: 60 * 60 * 24 * 7,
+    },
   },
   plugins: [username(), nextCookies()],
 });
