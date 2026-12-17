@@ -13,12 +13,27 @@ export interface DbClient {
 }
 
 export function getPostgresUrl(): string | null {
-  return (
+  const direct =
     process.env.POSTGRES_URL ||
     process.env.POSTGRES_URL_NON_POOLING ||
+    process.env.POSTGRES_PRISMA_URL ||
     process.env.DATABASE_URL ||
-    null
-  );
+    process.env.STORAGE_POSTGRES_URL ||
+    process.env.STORAGE_POSTGRES_URL_NON_POOLING ||
+    process.env.STORAGE_POSTGRES_PRISMA_URL;
+  if (direct) return direct;
+
+  for (const [key, val] of Object.entries(process.env)) {
+    if (
+      val &&
+      (key.endsWith("_POSTGRES_URL") ||
+        key.endsWith("_POSTGRES_URL_NON_POOLING") ||
+        key.endsWith("_DATABASE_URL"))
+    ) {
+      return val;
+    }
+  }
+  return null;
 }
 
 function toPgParams(sql: string): string {
@@ -59,7 +74,9 @@ export function getPgPool(): Pool | null {
       ssl: url.includes("localhost") || url.includes("127.0.0.1")
         ? undefined
         : { rejectUnauthorized: false },
-      max: 10,
+      max: process.env.VERCEL ? 3 : 10,
+      idleTimeoutMillis: 15000,
+      connectionTimeoutMillis: 10000,
     });
   }
   return globalForAdapter.__ffPgPool;

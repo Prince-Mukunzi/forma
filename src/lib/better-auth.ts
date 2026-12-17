@@ -51,9 +51,14 @@ const globalForAuth = globalThis as unknown as {
 export async function ensureBetterAuthMigrated(): Promise<void> {
   if (!globalForAuth.__ffBetterAuthMigrated) {
     globalForAuth.__ffBetterAuthMigrated = (async () => {
-      const { toBeCreated, toBeAdded, runMigrations } = await getMigrations(auth.options);
-      if (toBeCreated.length > 0 || toBeAdded.length > 0) {
-        await runMigrations();
+      try {
+        const { toBeCreated, toBeAdded, runMigrations } = await getMigrations(auth.options);
+        if (toBeCreated.length > 0 || toBeAdded.length > 0) {
+          await runMigrations();
+        }
+      } catch (err) {
+        globalForAuth.__ffBetterAuthMigrated = undefined;
+        throw err;
       }
     })();
   }

@@ -32,9 +32,14 @@ export async function getDb(): Promise<DbClient> {
   const client = getDbClient();
   if (globalForDb.__ffSchemaVersion !== SCHEMA_VERSION) {
     if (!globalForDb.__ffSchemaPromise) {
-      globalForDb.__ffSchemaPromise = initializeSchemaAndSeed(client).then(() => {
-        globalForDb.__ffSchemaVersion = SCHEMA_VERSION;
-      });
+      globalForDb.__ffSchemaPromise = initializeSchemaAndSeed(client)
+        .then(() => {
+          globalForDb.__ffSchemaVersion = SCHEMA_VERSION;
+        })
+        .catch((err) => {
+          globalForDb.__ffSchemaPromise = undefined;
+          throw err;
+        });
     }
     await globalForDb.__ffSchemaPromise;
   }

@@ -125,7 +125,13 @@ export default function AdminDashboardPage() {
 
   const [polls, setPolls] = useState<Poll[]>([]);
   const [activePollId, setActivePollId] = useState<string | null>(null);
+  const activePollIdRef = useRef<string | null>(null);
+  const [hasLoadedOverview, setHasLoadedOverview] = useState(false);
   const [poll, setPoll] = useState<Poll | null>(null);
+
+  useEffect(() => {
+    activePollIdRef.current = activePollId;
+  }, [activePollId]);
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
   const [participants, setParticipants] = useState<ParticipantAdmin[]>([]);
   const [questions, setQuestions] = useState<PollQuestion[]>([]);
@@ -232,7 +238,7 @@ export default function AdminDashboardPage() {
   const fetchOverview = useCallback(
     async (targetPollId?: string | null) => {
       try {
-        const pid = targetPollId ?? activePollId;
+        const pid = targetPollId ?? activePollIdRef.current;
         const url = pid
           ? `/api/admin/overview?pollId=${encodeURIComponent(pid)}`
           : "/api/admin/overview";
@@ -264,6 +270,7 @@ export default function AdminDashboardPage() {
         setOverview(data.overview);
         setParticipants(data.participants || []);
         setQuestions(data.questions || []);
+        setHasLoadedOverview(true);
         setAuthenticated(true);
       } catch (err) {
         pushToast({
@@ -273,7 +280,7 @@ export default function AdminDashboardPage() {
         setAuthenticated((prev) => (prev === null ? false : prev));
       }
     },
-    [activePollId, pushToast]
+    [pushToast]
   );
 
   const fetchResults = useCallback(async (pid: string) => {
@@ -1018,7 +1025,7 @@ export default function AdminDashboardPage() {
     );
   }
 
-  if (authenticated && polls.length === 0 && !poll) {
+  if (authenticated && hasLoadedOverview && polls.length === 0 && !poll) {
     return (
       <AdminOnboarding
         userName={baSession?.user?.name ?? null}
