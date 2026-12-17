@@ -1968,6 +1968,16 @@ export default function AdminDashboardPage() {
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
+                        {participants.some((p) => p.voting_status !== "not_started") && (
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="sm"
+                            onClick={handleResetAllVotes}
+                          >
+                            <AppIcon icon={RefreshIcon} size={13} /> Reset All Votes
+                          </Button>
+                        )}
                       </div>
                     </CardHeader>
                     <CardContent className="p-0">
@@ -2017,6 +2027,16 @@ export default function AdminDashboardPage() {
                                   >
                                     <AppIcon icon={RefreshIcon} size={13} /> PIN
                                   </Button>
+                                  {p.voting_status !== "not_started" && (
+                                    <Button
+                                      type="button"
+                                      variant="destructive"
+                                      size="sm"
+                                      onClick={() => handleResetParticipantVote(p)}
+                                    >
+                                      <AppIcon icon={RefreshIcon} size={13} /> Reset Vote
+                                    </Button>
+                                  )}
                                   <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
                                       <Button
@@ -3229,6 +3249,26 @@ export default function AdminDashboardPage() {
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
+                        {inspectedSubmission?.participant_id && (
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="sm"
+                            onClick={() => {
+                              const target = participants.find(
+                                (p) => p.id === inspectedSubmission.participant_id
+                              );
+                              if (target) {
+                                closeInspector();
+                                handleResetParticipantVote(target);
+                              }
+                            }}
+                            className="gap-1.5 text-xs"
+                          >
+                            <AppIcon icon={RefreshIcon} size={13} />
+                            Reset Vote
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant={hideAnswers ? "default" : "outline"}
