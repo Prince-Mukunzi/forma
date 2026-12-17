@@ -81,6 +81,7 @@ export function VotingExperience({
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedParticipantId, setSelectedParticipantId] = useState<string | null>(null);
+  const [inviteLocked, setInviteLocked] = useState(Boolean(initialInviteCode));
   const [pin, setPin] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
@@ -134,6 +135,7 @@ export function VotingExperience({
           }
         } else if (data.preselectedParticipant) {
           setSelectedParticipantId(data.preselectedParticipant.id);
+          setInviteLocked(true);
           setStage("identity");
         }
       } else if (data.poll && typeof window !== "undefined") {
@@ -182,8 +184,15 @@ export function VotingExperience({
     [participants, selectedParticipantId]
   );
 
+  const requestFullscreenSafe = () => {
+    if (typeof document !== "undefined" && !document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  };
+
   const handleStart = () => {
     soundEngine.playNext();
+    requestFullscreenSafe();
     if (poll?.identity_mode === "full_anonymous") {
       setStage("form");
     } else {
@@ -212,6 +221,7 @@ export function VotingExperience({
         return;
       }
       soundEngine.playNext();
+      requestFullscreenSafe();
       setCurrentParticipant(data.participant);
       if (data.participant.voting_status === "completed") {
         setStage("completed");
@@ -582,61 +592,67 @@ export function VotingExperience({
                   Verify your identity
                 </h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Select your name and enter your personal 4-digit PIN.
+                  {inviteLocked && selectedParticipantObj
+                    ? `Enter your personal 4-digit PIN for ${selectedParticipantObj.name}.`
+                    : "Select your name and enter your personal 4-digit PIN."}
                 </p>
               </div>
 
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search your name..."
-                  className="pl-10"
-                />
-              </div>
+              {!(inviteLocked && selectedParticipantObj) && (
+                <>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search your name..."
+                      className="pl-10"
+                    />
+                  </div>
 
-              <div
-                className={`space-y-2 overflow-y-auto pr-1 transition-all ${
-                  selectedParticipantObj ? "max-h-[38dvh]" : "max-h-[56dvh]"
-                }`}
-              >
-                {filteredParticipants.map((p) => {
-                  const isSelected = p.id === selectedParticipantId;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playSelect();
-                        setSelectedParticipantId(p.id);
-                        setAuthError(null);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-2xl border p-3.5 text-left transition ${
-                        isSelected
-                          ? "border-primary bg-accent"
-                          : "border-border bg-card hover:bg-accent/50"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <AvatarBadge name={p.name} size="sm" highlight={isSelected} />
-                        <div>
-                          <p className="text-sm font-medium">{p.name}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {p.voting_status === "completed"
-                              ? "Submitted"
-                              : p.voting_status === "in_progress"
-                              ? "In progress"
-                              : "Ready"}
-                          </p>
-                        </div>
-                      </div>
-                      {isSelected && <Check className="h-4 w-4" />}
-                    </button>
-                  );
-                })}
-              </div>
+                  <div
+                    className={`space-y-2 overflow-y-auto pr-1 transition-all ${
+                      selectedParticipantObj ? "max-h-[38dvh]" : "max-h-[56dvh]"
+                    }`}
+                  >
+                    {filteredParticipants.map((p) => {
+                      const isSelected = p.id === selectedParticipantId;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playSelect();
+                            setSelectedParticipantId(p.id);
+                            setAuthError(null);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-2xl border p-3.5 text-left transition ${
+                            isSelected
+                              ? "border-primary bg-accent"
+                              : "border-border bg-card hover:bg-accent/50"
+                          }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <AvatarBadge name={p.name} size="sm" highlight={isSelected} />
+                            <div>
+                              <p className="text-sm font-medium">{p.name}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {p.voting_status === "completed"
+                                  ? "Submitted"
+                                  : p.voting_status === "in_progress"
+                                  ? "In progress"
+                                  : "Ready"}
+                              </p>
+                            </div>
+                          </div>
+                          {isSelected && <Check className="h-4 w-4" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
 
               <AnimatePresence>
                 {selectedParticipantObj && (

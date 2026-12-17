@@ -478,14 +478,40 @@ export async function saveDraftAnswers(
   const participant = await getParticipantPublicById(participantId);
   if (!participant || participant.voting_status === "completed") return;
   const now = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 12).toISOString();
+  const draftJson = JSON.stringify(draft);
+  const idx =
+    typeof currentQuestionIndex === "number" && Number.isFinite(currentQuestionIndex)
+      ? Math.max(0, Math.floor(currentQuestionIndex))
+      : 0;
+
+  await db.execute(
+    `UPDATE participants
+     SET voting_status = CASE WHEN voting_status = 'not_started' THEN 'in_progress' ELSE voting_status END,
+         started_at = COALESCE(started_at, ?)
+     WHERE id = ? AND voting_status <> 'completed'`,
+    [now, participantId]
+  );
+
   if (typeof currentQuestionIndex === "number" && Number.isFinite(currentQuestionIndex)) {
-    (await db.execute(
-      "UPDATE voting_sessions SET draft_answers = ?, current_question_index = ?, updated_at = ? WHERE participant_id = ?"
-    , [JSON.stringify(draft), Math.max(0, Math.floor(currentQuestionIndex)), now, participantId]));
+    await db.execute(
+      `INSERT INTO voting_sessions (id, poll_id, participant_id, draft_answers, current_question_index, updated_at, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (participant_id) DO UPDATE SET
+         draft_answers = EXCLUDED.draft_answers,
+         current_question_index = EXCLUDED.current_question_index,
+         updated_at = EXCLUDED.updated_at`,
+      [crypto.randomUUID(), participant.poll_id, participantId, draftJson, idx, now, expiresAt, now]
+    );
   } else {
-    (await db.execute(
-      "UPDATE voting_sessions SET draft_answers = ?, updated_at = ? WHERE participant_id = ?"
-    , [JSON.stringify(draft), now, participantId]));
+    await db.execute(
+      `INSERT INTO voting_sessions (id, poll_id, participant_id, draft_answers, current_question_index, updated_at, expires_at, created_at)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+       ON CONFLICT (participant_id) DO UPDATE SET
+         draft_answers = EXCLUDED.draft_answers,
+         updated_at = EXCLUDED.updated_at`,
+      [crypto.randomUUID(), participant.poll_id, participantId, draftJson, now, expiresAt, now]
+    );
   }
 }
 
@@ -1503,13 +1529,48 @@ export async function calculatePollResults(
     total_submissions: 0,
   };
 
+  // Compute MVP (person/option voted by the most people across all choice questions)
+  const mvpTally = new Map<string, { name: string; votes: number }>();
+  for (const q of questions) {
+    if (q.question_type !== "single_choice" && q.question_type !== "multiple_choice") continue;
+    const optById = new Map(q.options.map((o) => [o.id, o.label]));
+    const qAnswers = answers.filter((a) => a.question_id === q.id);
+    for (const a of qAnswers) {
+      if (q.question_type === "single_choice" && a.option_id) {
+        const label = optById.get(a.option_id);
+        if (label) {
+          const key = label.trim().toLowerCase();
+          const prev = mvpTally.get(key) ?? { name: label.trim(), votes: 0 };
+          prev.votes += 1;
+          mvpTally.set(key, prev);
+        }
+      } else if (q.question_type === "multiple_choice" && a.option_ids_json) {
+        try {
+          const ids = JSON.parse(a.option_ids_json) as string[];
+          for (const id of ids) {
+            const label = optById.get(id);
+            if (label) {
+              const key = label.trim().toLowerCase();
+              const prev = mvpTally.get(key) ?? { name: label.trim(), votes: 0 };
+              prev.votes += 1;
+              mvpTally.set(key, prev);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  const mvpTop = Array.from(mvpTally.values()).sort((a, b) => b.votes - a.votes)[0] ?? null;
+
   const wrappedStats: PollWrappedStats = {
     total_participants: safeOverview.total_participants,
     total_submissions: safeOverview.total_submissions,
     total_questions: questions.length,
     total_answers_cast: answers.length,
     participation_percentage: safeOverview.completion_percentage,
-    most_nominated_member: null,
+    most_nominated_member: mvpTop ? { name: mvpTop.name, nominations: mvpTop.votes } : null,
     most_competitive_question: mostCompetitive,
     closest_result: closestResult,
     most_unanimous_question: mostUnanimous,

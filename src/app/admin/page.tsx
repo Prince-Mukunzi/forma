@@ -401,6 +401,8 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     if (!authenticated || !activePollId) return;
     const interval = setInterval(() => {
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
       fetchOverview(activePollId);
       fetchResults(activePollId);
       const openPid = inspectedParticipantIdRef.current;
@@ -1998,13 +2000,13 @@ export default function AdminDashboardPage() {
                               </p>
                             </Card>
                             <Card className="bg-card border-border p-4">
-                              <p className="text-[11px] text-muted-foreground">Top Leader</p>
+                              <p className="text-[11px] text-muted-foreground">MVP (Most Voted)</p>
                               <p className="mt-1 truncate font-display text-lg font-bold">
                                 {results.wrapped_stats.most_nominated_member?.name ?? "—"}
                               </p>
                               <p className="mt-0.5 text-[11px] text-muted-foreground">
                                 {results.wrapped_stats.most_nominated_member
-                                  ? `${results.wrapped_stats.most_nominated_member.nominations} leading categories`
+                                  ? `${results.wrapped_stats.most_nominated_member.nominations} total votes`
                                   : "Waiting for votes"}
                               </p>
                             </Card>

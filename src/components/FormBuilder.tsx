@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlignLeftIcon,
@@ -24,15 +24,10 @@ import {
 } from "@hugeicons/core-free-icons";
 import type { IconSvgElement } from "@hugeicons/react";
 import { AppIcon } from "@/components/AppIcon";
+import { CommandPalette, type CommandItem } from "@/components/CommandPalette";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
@@ -67,6 +62,8 @@ export function FormBuilder({
 }: FormBuilderProps) {
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [removingOption, setRemovingOption] = useState<string | null>(null);
+  const [removePaletteOpen, setRemovePaletteOpen] = useState(false);
+  const dirtyQIdsRef = useRef<Set<string>>(new Set());
   const [viewMode, setViewMode] = useState<"split" | "editor" | "preview">("split");
   const [previewDevice, setPreviewDevice] = useState<"mobile" | "desktop">("mobile");
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(
@@ -103,26 +100,23 @@ export function FormBuilder({
   }, [poll.id, poll.title, poll.description, poll.welcome_headline]);
 
   useEffect(() => {
-    const map: Record<
-      string,
-      {
-        title: string;
-        description: string;
-        special_instruction: string;
-        min_selections: string;
-        max_selections: string;
+    setQDrafts((prev) => {
+      const next: typeof prev = {};
+      for (const q of questions) {
+        if (dirtyQIdsRef.current.has(q.id) && prev[q.id]) {
+          next[q.id] = prev[q.id];
+        } else {
+          next[q.id] = {
+            title: q.title,
+            description: q.description,
+            special_instruction: q.special_instruction ?? "",
+            min_selections: q.min_selections != null ? String(q.min_selections) : "",
+            max_selections: q.max_selections != null ? String(q.max_selections) : "",
+          };
+        }
       }
-    > = {};
-    for (const q of questions) {
-      map[q.id] = {
-        title: q.title,
-        description: q.description,
-        special_instruction: q.special_instruction ?? "",
-        min_selections: q.min_selections != null ? String(q.min_selections) : "",
-        max_selections: q.max_selections != null ? String(q.max_selections) : "",
-      };
-    }
-    setQDrafts(map);
+      return next;
+    });
   }, [questions]);
 
   const publicUrl =
@@ -261,6 +255,7 @@ export function FormBuilder({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(updates),
     });
+    dirtyQIdsRef.current.delete(questionId);
     await onRefresh();
   };
 
@@ -389,31 +384,17 @@ export function FormBuilder({
             </Button>
 
             {uniqueOptionLabels.length > 0 && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={Boolean(removingOption)}
-                    title="Remove a respondent or option from every question at once"
-                  >
-                    <AppIcon icon={Delete02Icon} size={13} />
-                    {removingOption ? `Removing ${removingOption}...` : "Remove from All"}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="max-h-64 overflow-y-auto">
-                  {uniqueOptionLabels.map((label) => (
-                    <DropdownMenuItem
-                      key={label}
-                      variant="destructive"
-                      onSelect={() => handleRemoveOptionFromAll(label)}
-                    >
-                      Remove {label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={Boolean(removingOption)}
+                onClick={() => setRemovePaletteOpen(true)}
+                title="Remove a respondent or option from every question at once"
+              >
+                <AppIcon icon={Delete02Icon} size={13} />
+                {removingOption ? `Removing ${removingOption}...` : "Remove from All"}
+              </Button>
             )}
 
             <Button type="button" variant="outline" size="sm" onClick={handleCopyPublicUrl}>
@@ -527,15 +508,18 @@ export function FormBuilder({
                             <Input
                               type="text"
                               value={draft.title}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                dirtyQIdsRef.current.add(q.id);
                                 setQDrafts((prev) => ({
                                   ...prev,
                                   [q.id]: { ...draft, title: e.target.value },
-                                }))
-                              }
+                                }));
+                              }}
                               onBlur={() => {
                                 if (draft.title.trim() && draft.title !== q.title) {
                                   handleSaveQuestion(q.id, { title: draft.title.trim() });
+                                } else {
+                                  dirtyQIdsRef.current.delete(q.id);
                                 }
                               }}
                               placeholder="Question title"
@@ -544,15 +528,18 @@ export function FormBuilder({
                             <Input
                               type="text"
                               value={draft.description}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                dirtyQIdsRef.current.add(q.id);
                                 setQDrafts((prev) => ({
                                   ...prev,
                                   [q.id]: { ...draft, description: e.target.value },
-                                }))
-                              }
+                                }));
+                              }}
                               onBlur={() => {
                                 if (draft.description !== q.description) {
                                   handleSaveQuestion(q.id, { description: draft.description });
+                                } else {
+                                  dirtyQIdsRef.current.delete(q.id);
                                 }
                               }}
                               placeholder="Add helper text or description..."
@@ -669,16 +656,19 @@ export function FormBuilder({
                                     <Input
                                       type="text"
                                       value={draft.special_instruction ?? ""}
-                                      onChange={(e) =>
+                                      onChange={(e) => {
+                                        dirtyQIdsRef.current.add(q.id);
                                         setQDrafts((prev) => ({
                                           ...prev,
                                           [q.id]: { ...draft, special_instruction: e.target.value },
-                                        }))
-                                      }
+                                        }));
+                                      }}
                                       onBlur={() => {
                                         const nextVal = (draft.special_instruction ?? "").trim() || null;
                                         if (nextVal !== (q.special_instruction ?? null)) {
                                           handleSaveQuestion(q.id, { special_instruction: nextVal });
+                                        } else {
+                                          dirtyQIdsRef.current.delete(q.id);
                                         }
                                       }}
                                       placeholder="Special instruction (e.g. Pick up to 4)..."
@@ -1118,6 +1108,20 @@ export function FormBuilder({
           </div>
         )}
       </div>
+
+      <CommandPalette
+        open={removePaletteOpen}
+        onOpenChange={setRemovePaletteOpen}
+        items={uniqueOptionLabels.map(
+          (label): CommandItem => ({
+            id: `remove-${label}`,
+            group: "Remove from all questions",
+            label: `Remove ${label}`,
+            hint: "All questions",
+            onSelect: () => handleRemoveOptionFromAll(label),
+          })
+        )}
+      />
     </div>
   );
 }
