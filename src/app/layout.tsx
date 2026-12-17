@@ -19,7 +19,7 @@ const bricolage = Bricolage_Grotesque({
 });
 
 export const metadata: Metadata = {
-  title: "Pulse Studio — Interactive Polls & Forms",
+  title: "Forma Studio — Interactive Polls & Forms",
   description:
     "Interactive polls, forms, and live presentation studio.",
 };

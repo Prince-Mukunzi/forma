@@ -199,10 +199,15 @@ export default function AdminDashboardPage() {
   const [inviteTemplate, setInviteTemplate] = useState(
     "Hi {name}, you're invited to {poll}! Open your personal link: {link} and enter PIN: {pin}"
   );
+  const [publicLinkTemplate, setPublicLinkTemplate] = useState(
+    "You're invited to {poll}! Open here: {link}"
+  );
 
   useEffect(() => {
     const saved = window.localStorage.getItem("pulse_invite_template");
     if (saved) setInviteTemplate(saved);
+    const savedPublic = window.localStorage.getItem("forma_public_link_template");
+    if (savedPublic) setPublicLinkTemplate(savedPublic);
   }, []);
 
   const [settingsDraft, setSettingsDraft] = useState<Partial<Poll>>({});
@@ -802,8 +807,15 @@ export default function AdminDashboardPage() {
   const copyPollShareLink = () => {
     if (!poll) return;
     const url = `${window.location.origin}/vote?poll=${poll.slug}`;
-    navigator.clipboard.writeText(url);
+    const formatted = publicLinkTemplate
+      .replace(/\{poll\}/gi, poll.title)
+      .replace(/\{link\}/gi, url);
+    navigator.clipboard.writeText(formatted);
     setCopiedId("poll-link");
+    pushToast({
+      title: "Public link copied",
+      description: "Copied with your custom invite message.",
+    });
     setTimeout(() => setCopiedId(null), 1800);
   };
 
@@ -1233,14 +1245,30 @@ export default function AdminDashboardPage() {
 
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               {poll && (
-                <Link
-                  href={`/vote?poll=${encodeURIComponent(poll.slug)}&preview=1`}
-                  target="_blank"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:bg-accent"
-                >
-                  <AppIcon icon={LinkSquare01Icon} size={12} animateOnHover={false} />
-                  <span>Preview</span>
-                </Link>
+                <>
+                  <button
+                    type="button"
+                    onClick={copyPollShareLink}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:bg-accent"
+                  >
+                    <AppIcon
+                      icon={copiedId === "poll-link" ? Tick02Icon : Copy01Icon}
+                      size={12}
+                      animateOnHover={false}
+                    />
+                    <span className="hidden sm:inline">
+                      {copiedId === "poll-link" ? "Copied" : "Public Link"}
+                    </span>
+                  </button>
+                  <Link
+                    href={`/vote?poll=${encodeURIComponent(poll.slug)}&preview=1`}
+                    target="_blank"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:bg-accent"
+                  >
+                    <AppIcon icon={LinkSquare01Icon} size={12} animateOnHover={false} />
+                    <span>Preview</span>
+                  </Link>
+                </>
               )}
               <button
                 type="button"
@@ -2252,6 +2280,37 @@ export default function AdminDashboardPage() {
                               className="mt-1"
                             />
                           </div>
+                        </div>
+
+                        <div className="space-y-2 border-t border-border pt-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-medium text-foreground">
+                              Public Link Share Message
+                            </span>
+                            <span className="text-[11px] text-muted-foreground">
+                              Type <kbd className="rounded bg-secondary px-1.5 py-0.5 font-mono text-foreground">{"{"}</kbd> for variables
+                            </span>
+                          </div>
+                          <TokenTemplateInput
+                            value={publicLinkTemplate}
+                            onChange={(next) => {
+                              setPublicLinkTemplate(next);
+                              window.localStorage.setItem("forma_public_link_template", next);
+                            }}
+                            tokens={[
+                              {
+                                token: "{poll}",
+                                label: "poll",
+                                preview: poll.title,
+                              },
+                              {
+                                token: "{link}",
+                                label: "link",
+                                preview: `/vote?poll=${poll.slug}`,
+                              },
+                            ]}
+                            placeholder="You're invited to {poll}! Open here: {link}"
+                          />
                         </div>
 
                         <div>
