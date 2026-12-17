@@ -1,0 +1,2531 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  AiSparklesIcon,
+  Award01Icon,
+  BarChartIcon,
+  Cancel01Icon,
+  Copy01Icon,
+  DashboardBrowsingIcon,
+  Delete02Icon,
+  Download01Icon,
+  LinkSquare01Icon,
+  Logout01Icon,
+  Menu01Icon,
+  More01Icon,
+  PencilEdit02Icon,
+  PlusSignIcon,
+  RefreshIcon,
+  Search01Icon,
+  Settings01Icon,
+  Shield01Icon,
+  SidebarLeftIcon,
+  SquareLock02Icon,
+  SquareUnlock02Icon,
+  Tick02Icon,
+  TradeUpIcon,
+  UserGroupIcon,
+  ViewIcon,
+} from "@hugeicons/core-free-icons";
+import type { IconSvgElement } from "@hugeicons/react";
+import {
+  InteractiveParticipationPie,
+  OverviewAreaChart,
+  ResultsAreaChart,
+} from "@/components/AdminCharts";
+import { AdminAiDock } from "@/components/AdminAiDock";
+import { AppIcon } from "@/components/AppIcon";
+import { CommandPalette, type CommandItem } from "@/components/CommandPalette";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ToastViewport, type ToastItem } from "@/components/ui/toast";
+import { FormBuilder } from "@/components/FormBuilder";
+import { PresentationStudio } from "@/components/PresentationStudio";
+import { TokenTemplateInput } from "@/components/TokenTemplateInput";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { Select } from "@/components/ui/select";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import type {
+  IdentityMode,
+  ParticipantAdmin,
+  Poll,
+  PollQuestion,
+  QuestionType,
+  ResultsPayload,
+  SubmissionRecord,
+  VotingStatus,
+} from "@/lib/types";
+
+type AdminTab = "overview" | "participants" | "builder" | "results" | "presentation" | "settings";
+
+interface OverviewMetrics {
+  total_participants: number;
+  completed_ballots: number;
+  outstanding_ballots: number;
+  in_progress_count: number;
+  not_started_count: number;
+  completion_percentage: number;
+  total_submissions: number;
+}
+
+const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
+  single_choice: "Single Choice",
+  multiple_choice: "Multiple Choice",
+  short_text: "Short Answer",
+  long_text: "Paragraph",
+  rating: "Rating (1–5)",
+  yes_no: "Yes / No",
+};
+
+export default function AdminDashboardPage() {
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [passcode, setPasscode] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  const [tab, setTab] = useState<AdminTab>("overview");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+
+  const [polls, setPolls] = useState<Poll[]>([]);
+  const [activePollId, setActivePollId] = useState<string | null>(null);
+  const [poll, setPoll] = useState<Poll | null>(null);
+  const [overview, setOverview] = useState<OverviewMetrics | null>(null);
+  const [participants, setParticipants] = useState<ParticipantAdmin[]>([]);
+  const [questions, setQuestions] = useState<PollQuestion[]>([]);
+  const [results, setResults] = useState<ResultsPayload | null>(null);
+  const [submissions, setSubmissions] = useState<SubmissionRecord[]>([]);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [statusFilter, setStatusFilter] = useState<"all" | VotingStatus>("all");
+  const [memberSearch, setMemberSearch] = useState("");
+
+  const [newPollModalOpen, setNewPollModalOpen] = useState(false);
+  const [newPollTitle, setNewPollTitle] = useState("");
+  const [newPollDesc, setNewPollDesc] = useState("");
+  const [newPollMode, setNewPollMode] = useState<IdentityMode>("identified_pin");
+
+  const [inspectedSubmission, setInspectedSubmission] = useState<SubmissionRecord | null>(null);
+  const inspectedParticipantIdRef = useRef<string | null>(null);
+  const [inspectTitle, setInspectTitle] = useState<string>("");
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspectFilter, setInspectFilter] = useState<"all" | "answered" | "unanswered">("all");
+  const [inspectSearch, setInspectSearch] = useState("");
+  const [resultsView, setResultsView] = useState<"standings" | "submissions">("standings");
+  const [resultsSearch, setResultsSearch] = useState("");
+  const [expandedZeroIds, setExpandedZeroIds] = useState<Record<string, boolean>>({});
+  const [hideAnswers, setHideAnswers] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("ff_admin_hide_answers") === "true") {
+        setHideAnswers(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleHideAnswers = useCallback(() => {
+    setHideAnswers((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("ff_admin_hide_answers", String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    inspectedParticipantIdRef.current = inspectedSubmission?.participant_id ?? null;
+  }, [inspectedSubmission]);
+
+  const [newMemberName, setNewMemberName] = useState("");
+  const [newMemberEmail, setNewMemberEmail] = useState("");
+  const [newMemberPhone, setNewMemberPhone] = useState("");
+  const [editingParticipant, setEditingParticipant] = useState<ParticipantAdmin | null>(null);
+  const [editMemberName, setEditMemberName] = useState("");
+  const [editMemberEmail, setEditMemberEmail] = useState("");
+  const [editMemberPhone, setEditMemberPhone] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+  const [inviteTemplate, setInviteTemplate] = useState(
+    "Hi {name}, you're invited to {poll}! Open your personal link: {link} and enter PIN: {pin}"
+  );
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("pulse_invite_template");
+    if (saved) setInviteTemplate(saved);
+  }, []);
+
+  const [settingsDraft, setSettingsDraft] = useState<Partial<Poll>>({});
+  const [settingsSaved, setSettingsSaved] = useState(false);
+
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    title: string;
+    description: string;
+    confirmLabel?: string;
+    destructive?: boolean;
+    infoOnly?: boolean;
+    onConfirm: () => void;
+  }>({
+    open: false,
+    title: "",
+    description: "",
+    onConfirm: () => {},
+  });
+
+  const pushToast = useCallback(
+    (toast: Omit<ToastItem, "id">) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev, { ...toast, id }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4500);
+    },
+    []
+  );
+
+  const fetchOverview = useCallback(
+    async (targetPollId?: string | null) => {
+      try {
+        const pid = targetPollId ?? activePollId;
+        const url = pid
+          ? `/api/admin/overview?pollId=${encodeURIComponent(pid)}`
+          : "/api/admin/overview";
+        const res = await fetch(url, { cache: "no-store" });
+        if (res.status === 401) {
+          setAuthenticated(false);
+          return;
+        }
+        const text = await res.text();
+        if (!text) {
+          setAuthenticated((prev) => (prev === null ? false : prev));
+          return;
+        }
+        const data = JSON.parse(text);
+        if (!res.ok) {
+          pushToast({
+            title: "Failed to load dashboard",
+            description: data?.error || `Server error (${res.status})`,
+          });
+          setAuthenticated((prev) => (prev === null ? false : prev));
+          return;
+        }
+        setPolls(data.polls || []);
+        setPoll(data.poll);
+        if (!pid && data.poll?.id) {
+          setActivePollId(data.poll.id);
+        }
+        setSettingsDraft(data.poll || {});
+        setOverview(data.overview);
+        setParticipants(data.participants || []);
+        setQuestions(data.questions || []);
+        setAuthenticated(true);
+      } catch (err) {
+        pushToast({
+          title: "Connection error",
+          description: err instanceof Error ? err.message : "Could not load dashboard data.",
+        });
+        setAuthenticated((prev) => (prev === null ? false : prev));
+      }
+    },
+    [activePollId, pushToast]
+  );
+
+  const fetchResults = useCallback(async (pid: string) => {
+    const res = await fetch(`/api/admin/results?pollId=${encodeURIComponent(pid)}`, {
+      cache: "no-store",
+    });
+    if (res.ok) {
+      const data = (await res.json()) as ResultsPayload;
+      setResults(data);
+    } else {
+      setResults(null);
+    }
+
+    const subRes = await fetch(`/api/admin/responses?pollId=${encodeURIComponent(pid)}`, {
+      cache: "no-store",
+    });
+    if (subRes.ok) {
+      const subData = await subRes.json();
+      setSubmissions(subData.submissions || []);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetch("/api/admin/auth")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.authenticated) {
+          fetchOverview();
+        } else {
+          setAuthenticated(false);
+        }
+      })
+      .catch(() => setAuthenticated(false));
+  }, [fetchOverview]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        (e.key.toLowerCase() === "f" || e.key.toLowerCase() === "k")
+      ) {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated || !activePollId) return;
+    const es = new EventSource(`/api/admin/stream?pollId=${encodeURIComponent(activePollId)}`);
+    es.onopen = () => setLiveConnected(true);
+    es.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.polls) setPolls(data.polls);
+        if (data.poll) setPoll(data.poll);
+        if (data.overview) setOverview(data.overview);
+        if (data.participants) setParticipants(data.participants);
+        if (
+          data.eventType === "draft_updated" ||
+          data.eventType === "vote_submitted" ||
+          data.eventType === "participant_started"
+        ) {
+          fetch(`/api/admin/responses?pollId=${encodeURIComponent(activePollId)}`, {
+            cache: "no-store",
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((subData) => {
+              if (subData?.submissions) setSubmissions(subData.submissions);
+            })
+            .catch(() => {});
+
+          fetch(`/api/admin/results?pollId=${encodeURIComponent(activePollId)}`, {
+            cache: "no-store",
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((resData) => {
+              if (resData?.questions) setResults(resData);
+            })
+            .catch(() => {});
+
+          const openPid = inspectedParticipantIdRef.current;
+          if (openPid) {
+            fetch(
+              `/api/admin/responses?pollId=${encodeURIComponent(activePollId)}&participantId=${encodeURIComponent(openPid)}`,
+              { cache: "no-store" }
+            )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((resData) => {
+                if (resData?.submission) setInspectedSubmission(resData.submission);
+              })
+              .catch(() => {});
+          }
+        }
+      } catch {
+        // ignore keepalive
+      }
+    };
+    es.onerror = () => setLiveConnected(false);
+    return () => {
+      es.close();
+      setLiveConnected(false);
+    };
+  }, [authenticated, activePollId]);
+
+  useEffect(() => {
+    if (authenticated && poll?.id) {
+      fetchResults(poll.id);
+    } else {
+      setResults(null);
+      setSubmissions([]);
+    }
+  }, [authenticated, poll?.id, poll?.status, fetchResults]);
+
+  const filteredOverviewParticipants = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    return participants.filter((p) => {
+      const matchesStatus = statusFilter === "all" || p.voting_status === statusFilter;
+      const matchesQuery =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.invite_code.toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
+  }, [participants, statusFilter, memberSearch]);
+
+  const handleSelectPoll = async (pid: string) => {
+    setActivePollId(pid);
+    await fetchOverview(pid);
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    const res = await fetch("/api/admin/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passcode }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setLoginError(data.error || "Invalid passcode");
+      return;
+    }
+    setPasscode("");
+    await fetchOverview();
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/admin/logout", { method: "POST" });
+    setAuthenticated(false);
+  };
+
+  const handleCreatePoll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPollTitle.trim()) return;
+    const res = await fetch("/api/admin/polls", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: newPollTitle,
+        description: newPollDesc,
+        identity_mode: newPollMode,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setNewPollTitle("");
+      setNewPollDesc("");
+      setNewPollModalOpen(false);
+      setActivePollId(data.poll.id);
+      await fetchOverview(data.poll.id);
+      setTab("builder");
+    }
+  };
+
+  const handleTogglePollStatus = () => {
+    if (!poll) return;
+    const prevStatus = poll.status;
+    const nextStatus = prevStatus === "open" ? "closed" : "open";
+    setConfirmState({
+      open: true,
+      title: nextStatus === "closed" ? `Close "${poll.title}"?` : `Reopen "${poll.title}"?`,
+      description:
+        nextStatus === "closed"
+          ? "Respondents won't be able to submit while closed, and results will unlock."
+          : "Results will be hidden again until the poll is closed.",
+      confirmLabel: nextStatus === "closed" ? "Close Poll" : "Reopen Poll",
+      onConfirm: async () => {
+        const res = await fetch(`/api/admin/polls/${poll.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setPoll(data.poll);
+          fetchOverview(poll.id);
+          pushToast({
+            title: nextStatus === "closed" ? "Poll closed" : "Poll reopened",
+            description: poll.title,
+            actionLabel: "Undo",
+            onAction: async () => {
+              await fetch(`/api/admin/polls/${poll.id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ status: prevStatus }),
+              });
+              fetchOverview(poll.id);
+            },
+          });
+        }
+      },
+    });
+  };
+
+  const handleLaunchCeremony = async () => {
+    if (!poll) return;
+    if (poll.status !== "closed") {
+      window.open(`/ceremony?poll=${encodeURIComponent(poll.slug)}`, "_blank");
+      pushToast({
+        title: "Opening live preview",
+        description: "Poll is still open — voters cannot view the ceremony yet.",
+      });
+      return;
+    }
+    await fetch(`/api/admin/polls/${poll.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ceremony_unlocked: true }),
+    });
+    window.open(`/ceremony?poll=${encodeURIComponent(poll.slug)}`, "_blank");
+    fetchOverview(poll.id);
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!poll) return;
+    const previousPoll = { ...poll };
+    const res = await fetch(`/api/admin/polls/${poll.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settingsDraft),
+    });
+    if (res.ok) {
+      setSettingsSaved(true);
+      setTimeout(() => setSettingsSaved(false), 2000);
+      fetchOverview(poll.id);
+      pushToast({
+        title: "Settings saved",
+        description: poll.title,
+        actionLabel: "Undo",
+        onAction: async () => {
+          await fetch(`/api/admin/polls/${poll.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              title: previousPoll.title,
+              description: previousPoll.description,
+              welcome_headline: previousPoll.welcome_headline,
+              completion_headline: previousPoll.completion_headline,
+              completion_message: previousPoll.completion_message,
+              identity_mode: previousPoll.identity_mode,
+            }),
+          });
+          fetchOverview(poll.id);
+        },
+      });
+    }
+  };
+
+  const handleDeletePoll = () => {
+    if (!poll) return;
+    setConfirmState({
+      open: true,
+      title: `Delete "${poll.title}"?`,
+      description: "This permanently removes the poll, its questions, and all submissions.",
+      confirmLabel: "Delete Poll",
+      destructive: true,
+      onConfirm: async () => {
+        const res = await fetch(`/api/admin/polls/${poll.id}`, { method: "DELETE" });
+        if (res.ok) {
+          setActivePollId(null);
+          await fetchOverview(null);
+          setTab("overview");
+          pushToast({ title: "Poll deleted", description: poll.title });
+        } else {
+          const data = await res.json();
+          pushToast({ title: "Cannot delete poll", description: data.error || "At least one poll must exist." });
+        }
+      },
+    });
+  };
+
+  const handleInspectParticipant = async (p: ParticipantAdmin) => {
+    if (!poll) return;
+    if (poll.identity_mode !== "identified_pin") {
+      pushToast({
+        title: "Responses are unlinked",
+        description:
+          poll.identity_mode === "hybrid_unlinked"
+            ? "Secret Ballot mode does not link answers to respondents."
+            : "This poll is Fully Anonymous.",
+      });
+      return;
+    }
+    if (p.voting_status === "not_started") {
+      pushToast({
+        title: "Not started yet",
+        description: `${p.name} has not started voting yet.`,
+      });
+      return;
+    }
+
+    setInspectTitle(p.name);
+    setInspectLoading(true);
+    setInspectedSubmission(null);
+    const res = await fetch(
+      `/api/admin/responses?pollId=${encodeURIComponent(poll.id)}&participantId=${encodeURIComponent(
+        p.id
+      )}`,
+      { cache: "no-store" }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      setInspectedSubmission(data.submission);
+    }
+    setInspectLoading(false);
+  };
+
+  const handleUpdateParticipant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingParticipant || !editMemberName.trim() || !poll) return;
+    setEditSaving(true);
+    try {
+      const res = await fetch(`/api/admin/participants/${editingParticipant.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editMemberName.trim(),
+          email: editMemberEmail.trim() || null,
+          phone: editMemberPhone.trim() || null,
+        }),
+      });
+      if (res.ok) {
+        setEditingParticipant(null);
+        await fetchOverview(poll.id);
+        pushToast({
+          title: "Respondent updated",
+          description: editMemberName.trim(),
+        });
+      } else {
+        pushToast({
+          title: "Update failed",
+          description: "Could not save respondent details.",
+        });
+      }
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleAddParticipant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMemberName.trim() || !poll) return;
+    const res = await fetch("/api/admin/participants", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        poll_id: poll.id,
+        name: newMemberName,
+        email: newMemberEmail || null,
+        phone: newMemberPhone || null,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const added = data.participant as ParticipantAdmin;
+      setNewMemberName("");
+      setNewMemberEmail("");
+      setNewMemberPhone("");
+      fetchOverview(poll.id);
+      pushToast({
+        title: "Respondent added",
+        description: added.name,
+        actionLabel: "Undo",
+        onAction: async () => {
+          await fetch(`/api/admin/participants/${added.id}`, { method: "DELETE" });
+          fetchOverview(poll.id);
+        },
+      });
+    }
+  };
+
+  const handleRegeneratePin = async (id: string) => {
+    await fetch(`/api/admin/participants/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ regenerate_pin: true }),
+    });
+    fetchOverview();
+    pushToast({ title: "New PIN generated" });
+  };
+
+  const handleDeleteParticipant = (id: string, name: string) => {
+    setConfirmState({
+      open: true,
+      title: `Remove ${name}?`,
+      description: "They will be removed from this poll's respondent roster.",
+      confirmLabel: "Remove",
+      destructive: true,
+      onConfirm: async () => {
+        await fetch(`/api/admin/participants/${id}`, { method: "DELETE" });
+        fetchOverview();
+        pushToast({
+          title: "Respondent removed",
+          description: name,
+          actionLabel: "Undo",
+          onAction: async () => {
+            if (!poll) return;
+            await fetch("/api/admin/participants", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ poll_id: poll.id, name }),
+            });
+            fetchOverview(poll.id);
+          },
+        });
+      },
+    });
+  };
+
+  const copyInviteLink = (p: ParticipantAdmin) => {
+    const url = `${window.location.origin}/vote?code=${p.invite_code}`;
+    const formatted = inviteTemplate
+      .replace(/\{name\}/gi, p.name)
+      .replace(/\{poll\}/gi, poll?.title ?? "our poll")
+      .replace(/\{link\}/gi, url)
+      .replace(/\{pin\}/gi, p.pin_display)
+      .replace(/\{code\}/gi, p.invite_code);
+    navigator.clipboard.writeText(formatted);
+    setCopiedId(p.id);
+    setTimeout(() => setCopiedId(null), 1800);
+  };
+
+  const copyPollShareLink = () => {
+    if (!poll) return;
+    const url = `${window.location.origin}/vote?poll=${poll.slug}`;
+    navigator.clipboard.writeText(url);
+    setCopiedId("poll-link");
+    setTimeout(() => setCopiedId(null), 1800);
+  };
+
+  const commandItems: CommandItem[] = useMemo(() => {
+    const items: CommandItem[] = [
+      {
+        id: "page-overview",
+        group: "Pages",
+        label: "Dashboard Overview",
+        hint: "Metrics & Charts",
+        onSelect: () => setTab("overview"),
+      },
+      {
+        id: "page-participants",
+        group: "Pages",
+        label: "Respondents & Roster",
+        hint: `${participants.length} members`,
+        onSelect: () => setTab("participants"),
+      },
+      {
+        id: "page-builder",
+        group: "Pages",
+        label: "Form & Question Builder",
+        hint: `${questions.length} questions`,
+        onSelect: () => setTab("builder"),
+      },
+      {
+        id: "page-results",
+        group: "Pages",
+        label: "Results & Individual Responses",
+        onSelect: () => setTab("results"),
+      },
+      {
+        id: "page-settings",
+        group: "Pages",
+        label: "Poll Settings & Anonymity",
+        onSelect: () => setTab("settings"),
+      },
+      {
+        id: "act-new-poll",
+        group: "Quick Actions",
+        label: "Create New Poll / Form",
+        onSelect: () => setNewPollModalOpen(true),
+      },
+      {
+        id: "act-preview",
+        group: "Quick Actions",
+        label: "Preview Respondent Experience",
+        onSelect: () =>
+          window.open(`/vote?poll=${encodeURIComponent(poll?.slug ?? "")}&preview=1`, "_blank"),
+      },
+      {
+        id: "act-toggle",
+        group: "Quick Actions",
+        label: poll?.status === "open" ? "Close Active Poll" : "Reopen Active Poll",
+        onSelect: handleTogglePollStatus,
+      },
+      {
+        id: "act-ceremony",
+        group: "Quick Actions",
+        label: "Launch Presentation Mode",
+        onSelect: handleLaunchCeremony,
+      },
+    ];
+
+    for (const pl of polls) {
+      items.push({
+        id: `poll-${pl.id}`,
+        group: "Switch Poll",
+        label: pl.title,
+        hint: pl.status === "open" ? "Open" : "Closed",
+        onSelect: () => handleSelectPoll(pl.id),
+      });
+    }
+
+    return items;
+  }, [participants.length, questions.length, poll, polls]);
+
+  if (authenticated === null) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center bg-background text-xs text-muted-foreground">
+        Loading...
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center bg-background px-4">
+        <motion.div
+          initial={{ opacity: 0, y: 12, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ type: "spring", stiffness: 360, damping: 28 }}
+          className="w-full max-w-sm"
+        >
+          <Card className="bg-card border-border">
+            <CardHeader>
+              <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-full border border-border bg-secondary">
+                <AppIcon icon={Shield01Icon} size={18} />
+              </div>
+              <CardTitle className="text-xl">Workspace Login</CardTitle>
+              <CardDescription>
+                Enter your organizer passcode to manage polls, forms, and responses.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleLogin} className="space-y-4">
+                <Input
+                  type="password"
+                  value={passcode}
+                  onChange={(e) => setPasscode(e.target.value)}
+                  placeholder="Passcode (default: 2026)"
+                  autoFocus
+                />
+                {loginError && <p className="text-xs text-muted-foreground">{loginError}</p>}
+                <Button type="submit" className="w-full">
+                  Sign In
+                </Button>
+                <Link
+                  href="/"
+                  className="block text-center text-xs text-muted-foreground hover:text-foreground"
+                >
+                  ← Back to Public Form
+                </Link>
+              </form>
+            </CardContent>
+          </Card>
+        </motion.div>
+      </div>
+    );
+  }
+
+  const navItems: {
+    id: AdminTab;
+    label: string;
+    icon: IconSvgElement;
+    badge?: number;
+  }[] = [
+    { id: "overview", label: "Dashboard", icon: DashboardBrowsingIcon },
+    { id: "participants", label: "Respondents", icon: UserGroupIcon, badge: participants.length },
+    { id: "builder", label: "Form Builder", icon: Award01Icon, badge: questions.length },
+    { id: "results", label: "Results", icon: BarChartIcon, badge: submissions.length },
+    { id: "presentation", label: "Presentation", icon: AiSparklesIcon },
+    { id: "settings", label: "Settings", icon: Settings01Icon },
+  ];
+
+  const selectTab = (id: AdminTab) => {
+    setTab(id);
+    setMobileMenuOpen(false);
+  };
+
+  return (
+    <div className="flex min-h-dvh bg-background text-foreground">
+      {/* Fixed Non-Scrollable Rhea Sidebar */}
+      {sidebarOpen && (
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between overflow-hidden px-3 py-4 lg:flex">
+          <div className="space-y-4">
+            <div className="space-y-2 px-1">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-sm font-semibold tracking-tight">Forma Studio</span>
+                <button
+                  type="button"
+                  onClick={() => setNewPollModalOpen(true)}
+                  title="New Poll"
+                  className="rounded-full p-1 text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+                >
+                  <AppIcon icon={PlusSignIcon} size={16} />
+                </button>
+              </div>
+
+              <Select
+                value={poll?.id ?? ""}
+                onValueChange={handleSelectPoll}
+                triggerClassName="bg-secondary text-xs font-medium"
+                options={polls.map((p) => ({ value: p.id, label: p.title }))}
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                className="flex flex-1 items-center justify-between rounded-full bg-primary px-4 py-3 text-xs font-semibold text-primary-foreground transition hover:bg-[#E4E4E7] active:scale-[0.98]"
+              >
+                <span className="flex items-center gap-2">
+                  <AppIcon icon={Search01Icon} size={14} animateOnHover={false} />
+                  Quick Actions
+                </span>
+                <kbd className="rounded-full bg-black/10 px-2 py-0.5 font-mono text-[10px]">
+                  ⌘F
+                </kbd>
+              </button>
+              <Link
+                href={`/vote?poll=${encodeURIComponent(poll?.slug ?? "")}&preview=1`}
+                target="_blank"
+                title="Preview Respondent View"
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-secondary text-muted-foreground transition hover:text-foreground"
+              >
+                <AppIcon icon={ViewIcon} size={15} />
+              </Link>
+            </div>
+
+            <nav className="space-y-1">
+              {navItems.map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => selectTab(item.id)}
+                    className={`relative flex w-full items-center justify-between gap-2.5 rounded-full px-4 py-3 text-xs font-medium transition ${
+                      active ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="vega-sidebar-pill"
+                        transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                        className="absolute inset-0 rounded-full bg-secondary"
+                      />
+                    )}
+                    <span className="relative z-10 flex items-center gap-2.5">
+                      <AppIcon icon={item.icon} size={16} />
+                      {item.label}
+                    </span>
+                    {typeof item.badge === "number" && (
+                      <Badge
+                        variant={active ? "outline" : "secondary"}
+                        className="relative z-10 px-2 py-0.5 font-mono text-[10px] tabular-nums"
+                      >
+                        {item.badge}
+                      </Badge>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="space-y-1 border-t border-border pt-3.5">
+              <p className="px-3.5 pb-1 text-[11px] font-medium text-muted-foreground">Controls</p>
+              <button
+                type="button"
+                onClick={handleTogglePollStatus}
+                className="flex w-full items-center gap-2.5 rounded-full px-4 py-3 text-xs font-medium text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+              >
+                <AppIcon
+                  icon={poll?.status === "open" ? SquareLock02Icon : SquareUnlock02Icon}
+                  size={16}
+                />
+                {poll?.status === "open" ? "Close Poll" : "Reopen Poll"}
+              </button>
+
+              <button
+                type="button"
+                onClick={copyPollShareLink}
+                className="flex w-full items-center gap-2.5 rounded-full px-4 py-3 text-xs font-medium text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+              >
+                <AppIcon
+                  icon={copiedId === "poll-link" ? Tick02Icon : Copy01Icon}
+                  size={16}
+                />
+                {copiedId === "poll-link" ? "Link Copied" : "Copy Public Link"}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleLaunchCeremony}
+                className="flex w-full items-center gap-2.5 rounded-full px-4 py-3 text-xs font-medium text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+              >
+                <AppIcon icon={LinkSquare01Icon} size={16} />
+                Presentation Mode
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between rounded-full px-2 py-2 transition hover:bg-secondary">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-background text-xs font-semibold">
+                OR
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-medium text-foreground">Organizer</p>
+                <p className="truncate text-[10px] text-muted-foreground">Workspace Admin</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign out"
+              className="text-muted-foreground transition hover:text-foreground"
+            >
+              <AppIcon icon={Logout01Icon} size={15} />
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {/* Inset Rhea Main Panel */}
+      <div className="flex min-w-0 flex-1 flex-col lg:p-2">
+        <div className="flex flex-1 flex-col overflow-hidden bg-card lg:rounded-3xl lg:border lg:border-border">
+          <header className="flex h-12 items-center justify-between border-b border-border px-4 lg:px-6">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen((s) => !s)}
+                className="hidden rounded-full p-1 text-muted-foreground transition hover:bg-white/5 hover:text-foreground lg:inline-flex"
+                title="Toggle sidebar"
+              >
+                <AppIcon icon={SidebarLeftIcon} size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((o) => !o)}
+                className="rounded-full p-1 text-muted-foreground hover:bg-white/5 lg:hidden"
+              >
+                <AppIcon icon={mobileMenuOpen ? Cancel01Icon : Menu01Icon} size={16} />
+              </button>
+              <div className="hidden h-4 w-px bg-primary/10 lg:block" />
+              <span className="truncate text-sm font-medium">{poll?.title}</span>
+              <Badge variant="secondary" className="text-[11px]">
+                {poll?.status === "open" ? "Open" : "Closed"}
+              </Badge>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              {poll && (
+                <Link
+                  href={`/vote?poll=${encodeURIComponent(poll.slug)}&preview=1`}
+                  target="_blank"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:bg-accent"
+                >
+                  <AppIcon icon={LinkSquare01Icon} size={12} animateOnHover={false} />
+                  <span>Preview</span>
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={toggleHideAnswers}
+                title={hideAnswers ? "Show live answers & results" : "Hide answers from screen"}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium transition ${
+                  hideAnswers
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-secondary text-foreground hover:bg-accent"
+                }`}
+              >
+                <AppIcon
+                  icon={hideAnswers ? SquareLock02Icon : ViewIcon}
+                  size={12}
+                  animateOnHover={false}
+                />
+                <span className="hidden sm:inline">
+                  {hideAnswers ? "Answers Hidden" : "Hide Answers"}
+                </span>
+              </button>
+              <ThemeToggle />
+            </div>
+          </header>
+
+          {mobileMenuOpen && (
+            <div className="space-y-2 border-b border-border bg-card p-3 lg:hidden">
+              <Select
+                size="sm"
+                value={poll?.id ?? ""}
+                onValueChange={handleSelectPoll}
+                options={polls.map((p) => ({ value: p.id, label: p.title }))}
+              />
+              <div className="space-y-1">
+                {navItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => selectTab(item.id)}
+                    className={`flex w-full items-center justify-between gap-2.5 rounded-full px-3 py-2 text-xs font-medium ${
+                      tab === item.id ? "bg-background text-foreground" : "text-muted-foreground"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <AppIcon icon={item.icon} size={15} />
+                      {item.label}
+                    </span>
+                    {typeof item.badge === "number" && (
+                      <Badge variant="secondary" className="px-2 py-0.5 font-mono text-[10px] tabular-nums">
+                        {item.badge}
+                      </Badge>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <main className="flex-1 overflow-y-auto p-5 pb-24 lg:p-8 lg:pb-24">
+            <AnimatePresence mode="wait">
+              {/* TAB 1: DASHBOARD */}
+              {tab === "overview" && overview && poll && (
+                <motion.div
+                  key={`overview-${poll.id}`}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ type: "spring", stiffness: 360, damping: 32 }}
+                  className="space-y-8"
+                >
+                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <KpiCard
+                      delay={0}
+                      label="Submissions"
+                      badge={
+                        poll.identity_mode === "full_anonymous"
+                          ? "Anonymous"
+                          : `${overview.completion_percentage}%`
+                      }
+                      value={overview.total_submissions}
+                      trend="Recorded responses"
+                      sub={
+                        poll.identity_mode === "identified_pin"
+                          ? "Click any respondent below to inspect"
+                          : poll.identity_mode === "hybrid_unlinked"
+                          ? "Unlinked secret ballots"
+                          : "Open anonymous form"
+                      }
+                    />
+                    <KpiCard
+                      delay={0.04}
+                      label="Roster Size"
+                      badge={poll.identity_mode === "full_anonymous" ? "Open" : "Verified"}
+                      value={overview.total_participants}
+                      trend="Assigned respondents"
+                      sub="Unique invite codes & PINs"
+                    />
+                    <KpiCard
+                      delay={0.08}
+                      label="In Progress"
+                      badge={`${overview.in_progress_count} active`}
+                      value={overview.in_progress_count}
+                      trend="Currently filling out"
+                      sub={`${overview.not_started_count} not started yet`}
+                    />
+                    <KpiCard
+                      delay={0.12}
+                      label="Questions"
+                      badge={`${questions.length} items`}
+                      value={questions.length}
+                      trend="Polls, ratings & open text"
+                      sub="Customizable order & types"
+                    />
+                  </div>
+
+                  <div className="grid gap-4 lg:grid-cols-12">
+                    <div className="lg:col-span-8">
+                      <OverviewAreaChart
+                        participants={participants}
+                        questions={questions}
+                        totalSubmissions={overview.total_submissions}
+                      />
+                    </div>
+                    <div className="lg:col-span-4">
+                      <InteractiveParticipationPie
+                        completed={overview.completed_ballots}
+                        inProgress={overview.in_progress_count}
+                        notStarted={overview.not_started_count}
+                        totalSubmissions={overview.total_submissions}
+                        isAnonymous={poll.identity_mode === "full_anonymous"}
+                      />
+                    </div>
+                  </div>
+
+                  {poll.identity_mode !== "full_anonymous" && (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="inline-flex rounded-full border border-border bg-secondary p-0.5 text-xs">
+                          {(
+                            [
+                              { id: "all", label: "All", count: participants.length },
+                              {
+                                id: "completed",
+                                label: "Done",
+                                count: overview.completed_ballots,
+                              },
+                              {
+                                id: "in_progress",
+                                label: "In Process",
+                                count: overview.in_progress_count,
+                              },
+                              {
+                                id: "not_started",
+                                label: "Not Started",
+                                count: overview.not_started_count,
+                              },
+                            ] as const
+                          ).map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => setStatusFilter(f.id)}
+                              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-medium transition ${
+                                statusFilter === f.id
+                                  ? "bg-background text-foreground shadow-xs"
+                                  : "text-muted-foreground hover:text-foreground"
+                              }`}
+                            >
+                              {f.label}
+                              <span className="rounded-full bg-primary/10 px-2 py-0.5 font-mono text-[10px]">
+                                {f.count}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <div className="relative w-52">
+                            <AppIcon
+                              icon={Search01Icon}
+                              size={14}
+                              animateOnHover={false}
+                              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                            />
+                            <Input
+                              type="text"
+                              value={memberSearch}
+                              onChange={(e) => setMemberSearch(e.target.value)}
+                              placeholder="Search respondent..."
+                              className="bg-card pl-9 text-xs"
+                            />
+                          </div>
+                          <Button
+                            variant="outline"
+                            onClick={() => selectTab("participants")}
+                          >
+                            <AppIcon icon={PlusSignIcon} size={14} /> Add Respondent
+                          </Button>
+                        </div>
+                      </div>
+
+                      <Card className="bg-card border-border">
+                        <CardContent className="p-0">
+                          <Table>
+                            <TableHeader>
+                              <TableRow className="border-border">
+                                <TableHead>Respondent</TableHead>
+                                <TableHead>Invite Code</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead>PIN</TableHead>
+                                <TableHead className="text-right">Actions</TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {filteredOverviewParticipants.map((p) => (
+                                <TableRow
+                                  key={p.id}
+                                  onClick={() => handleInspectParticipant(p)}
+                                  className="cursor-pointer border-border"
+                                >
+                                  <TableCell className="font-medium">
+                                    {p.name}
+                                    {poll.identity_mode === "identified_pin" &&
+                                      p.voting_status === "completed" && (
+                                        <span className="ml-2 text-[11px] text-muted-foreground">
+                                          View responses →
+                                        </span>
+                                      )}
+                                  </TableCell>
+                                  <TableCell>
+                                    <span className="rounded-full border border-border bg-secondary px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                                      {p.invite_code}
+                                    </span>
+                                  </TableCell>
+                                  <TableCell>
+                                    <StatusBadge status={p.voting_status} />
+                                  </TableCell>
+                                  <TableCell className="font-mono text-xs text-muted-foreground">
+                                    {p.pin_display}
+                                  </TableCell>
+                                  <TableCell
+                                    className="text-right"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => copyInviteLink(p)}
+                                    >
+                                      <AppIcon
+                                        icon={copiedId === p.id ? Tick02Icon : Copy01Icon}
+                                        size={14}
+                                      />
+                                      {copiedId === p.id ? "Copied" : "Invite"}
+                                    </Button>
+                                  </TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        </CardContent>
+                      </Card>
+                    </div>
+                  )}
+                </motion.div>
+              )}
+
+              {/* TAB 2: RESPONDENTS */}
+              {tab === "participants" && poll && (
+                <motion.div
+                  key="tab-participants"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ type: "spring", stiffness: 360, damping: 32 }}
+                  className="space-y-6"
+                >
+                  <Card className="bg-card border-border">
+                    <CardHeader>
+                      <CardTitle className="text-base">
+                        Add Respondent to {poll.title}
+                      </CardTitle>
+                      <CardDescription>
+                        {poll.identity_mode === "full_anonymous"
+                          ? "This poll is currently set to Fully Anonymous. Switch Identity Mode in Settings or Form Builder to require roster verification."
+                          : "Each respondent receives a unique invite link and 4-digit PIN. Click any completed row to inspect their responses."}
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <form onSubmit={handleAddParticipant} className="flex flex-wrap gap-3">
+                        <Input
+                          type="text"
+                          value={newMemberName}
+                          onChange={(e) => setNewMemberName(e.target.value)}
+                          placeholder="Full name (e.g. Jordan Lee)"
+                          className="flex-1 min-w-[200px]"
+                        />
+                        <Input
+                          type="email"
+                          value={newMemberEmail}
+                          onChange={(e) => setNewMemberEmail(e.target.value)}
+                          placeholder="Email (optional)"
+                          className="flex-1 min-w-[180px]"
+                        />
+                        <Input
+                          type="tel"
+                          value={newMemberPhone}
+                          onChange={(e) => setNewMemberPhone(e.target.value)}
+                          placeholder="Phone (optional)"
+                          className="flex-1 min-w-[160px]"
+                        />
+                        <Button type="submit">
+                          <AppIcon icon={PlusSignIcon} size={15} /> Add Respondent
+                        </Button>
+                      </form>
+
+                      <div className="space-y-2 border-t border-border pt-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-foreground">Custom Invite Message</span>
+                          <span className="text-[11px] text-muted-foreground">
+                            Type <kbd className="rounded bg-secondary px-1.5 py-0.5 font-mono text-foreground">{"{"}</kbd> to insert a variable · Backspace deletes the full chip
+                          </span>
+                        </div>
+
+                        <TokenTemplateInput
+                          value={inviteTemplate}
+                          onChange={(next) => {
+                            setInviteTemplate(next);
+                            window.localStorage.setItem("pulse_invite_template", next);
+                          }}
+                          tokens={[
+                            {
+                              token: "{name}",
+                              label: "name",
+                              preview: participants[0]?.name ?? "Grace Adebayo",
+                            },
+                            {
+                              token: "{poll}",
+                              label: "poll",
+                              preview: poll.title,
+                            },
+                            {
+                              token: "{link}",
+                              label: "link",
+                              preview: `/vote?code=${participants[0]?.invite_code ?? "GRACE26"}`,
+                            },
+                            {
+                              token: "{pin}",
+                              label: "pin",
+                              preview: participants[0]?.pin_display ?? "1024",
+                            },
+                            {
+                              token: "{code}",
+                              label: "code",
+                              preview: participants[0]?.invite_code ?? "GRACE26",
+                            },
+                          ]}
+                        />
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card className="bg-card border-border">
+                    <CardHeader className="flex flex-col gap-3 border-b border-border py-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <CardTitle className="text-base">
+                          Roster ({filteredOverviewParticipants.length})
+                        </CardTitle>
+                        <CardDescription>
+                          Search by name or invite code.
+                        </CardDescription>
+                      </div>
+                      <div className="relative w-full sm:w-64">
+                        <AppIcon
+                          icon={Search01Icon}
+                          size={14}
+                          animateOnHover={false}
+                          className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                        />
+                        <Input
+                          type="text"
+                          value={memberSearch}
+                          onChange={(e) => setMemberSearch(e.target.value)}
+                          placeholder="Search respondents..."
+                          className="bg-background pl-9 text-xs"
+                        />
+                      </div>
+                    </CardHeader>
+                    <CardContent className="p-0">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="border-border">
+                            <TableHead>Name</TableHead>
+                            <TableHead>Invite Code</TableHead>
+                            <TableHead>PIN</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead className="text-right">Actions</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {filteredOverviewParticipants.map((p) => (
+                            <TableRow
+                              key={p.id}
+                              onClick={() => handleInspectParticipant(p)}
+                              className="cursor-pointer border-border"
+                            >
+                              <TableCell className="font-medium">{p.name}</TableCell>
+                              <TableCell className="font-mono text-xs text-muted-foreground">
+                                {p.invite_code}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs">{p.pin_display}</TableCell>
+                              <TableCell>
+                                <StatusBadge status={p.voting_status} />
+                              </TableCell>
+                              <TableCell
+                                className="text-right"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="flex justify-end gap-2">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => copyInviteLink(p)}
+                                  >
+                                    <AppIcon icon={Copy01Icon} size={13} /> Invite
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => handleRegeneratePin(p.id)}
+                                  >
+                                    <AppIcon icon={RefreshIcon} size={13} /> PIN
+                                  </Button>
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        aria-label="More actions"
+                                      >
+                                        <AppIcon icon={More01Icon} size={14} />
+                                      </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end">
+                                      <DropdownMenuItem
+                                        onSelect={() => {
+                                          setEditingParticipant(p);
+                                          setEditMemberName(p.name);
+                                          setEditMemberEmail(p.email ?? "");
+                                          setEditMemberPhone(p.phone ?? "");
+                                        }}
+                                      >
+                                        <AppIcon icon={PencilEdit02Icon} size={14} />
+                                        Edit
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        variant="destructive"
+                                        onSelect={() => handleDeleteParticipant(p.id, p.name)}
+                                      >
+                                        <AppIcon icon={Delete02Icon} size={14} />
+                                        Delete
+                                      </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </CardContent>
+                  </Card>
+                </motion.div>
+              )}
+
+              {/* TAB 3: FORM BUILDER */}
+              {tab === "builder" && poll && (
+                <motion.div
+                  key={`builder-${poll.id}`}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ type: "spring", stiffness: 360, damping: 32 }}
+                >
+                  <FormBuilder
+                    poll={poll}
+                    questions={questions}
+                    participantsCount={participants.length}
+                    onRefresh={() => fetchOverview(poll.id)}
+                  />
+                </motion.div>
+              )}
+
+              {/* TAB 4: RESULTS */}
+              {tab === "results" && poll && (
+                <motion.div
+                  key="tab-results"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ type: "spring", stiffness: 360, damping: 32 }}
+                  className="space-y-6"
+                >
+                  {hideAnswers ? (
+                    <Card className="bg-card border-border p-12 text-center">
+                      <AppIcon
+                        icon={SquareLock02Icon}
+                        size={32}
+                        className="mx-auto text-muted-foreground"
+                      />
+                      <h2 className="mt-4 font-display text-xl font-semibold">
+                        Answers &amp; results are hidden
+                      </h2>
+                      <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
+                        Discreet mode is active so participants near your screen cannot see live
+                        standings, vote counts, or individual selections.
+                      </p>
+                      <Button className="mt-6" variant="outline" onClick={toggleHideAnswers}>
+                        <AppIcon icon={ViewIcon} size={14} />
+                        Reveal Answers
+                      </Button>
+                    </Card>
+                  ) : (
+                    results && (() => {
+                      const qFilter = resultsSearch.trim().toLowerCase();
+                      const filteredQuestions = results.questions.filter(
+                        (q) =>
+                          !qFilter ||
+                          q.title.toLowerCase().includes(qFilter) ||
+                          q.winners.some((w) => w.label.toLowerCase().includes(qFilter))
+                      );
+
+                      return (
+                        <div className="space-y-5">
+                          {/* Top Header + Export */}
+                          <div className="flex flex-wrap items-center justify-between gap-4">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <h2 className="font-display text-2xl font-bold">
+                                  Results &amp; Responses
+                                </h2>
+                                <Badge variant="outline" className="gap-1.5 text-[11px]">
+                                  <span
+                                    className={`h-1.5 w-1.5 rounded-full ${
+                                      poll.status === "open"
+                                        ? "bg-emerald-400 animate-pulse"
+                                        : "bg-zinc-400"
+                                    }`}
+                                  />
+                                  {poll.status === "open" ? "Live Monitoring" : "Final"}
+                                </Badge>
+                              </div>
+                              <p className="mt-0.5 text-xs text-muted-foreground">
+                                Real-time tallies, leaders, and individual ballots.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <a href={`/api/admin/export?pollId=${poll.id}&format=csv`}>
+                                <Button variant="outline" size="sm">
+                                  <AppIcon icon={Download01Icon} size={14} /> CSV
+                                </Button>
+                              </a>
+                              <a href={`/api/admin/export?pollId=${poll.id}&format=json`}>
+                                <Button variant="outline" size="sm">
+                                  <AppIcon icon={Download01Icon} size={14} /> JSON
+                                </Button>
+                              </a>
+                              <Link href={`/ceremony?poll=${poll.slug}`} target="_blank">
+                                <Button size="sm">
+                                  <AppIcon icon={LinkSquare01Icon} size={14} /> Presentation
+                                </Button>
+                              </Link>
+                            </div>
+                          </div>
+
+                          {/* Compact KPI Strip */}
+                          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                            <Card className="bg-card border-border p-4">
+                              <p className="text-[11px] text-muted-foreground">Completed</p>
+                              <p className="mt-1 font-display text-2xl font-bold tabular-nums">
+                                {results.overview.total_submissions}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                {results.overview.completion_percentage}% of roster
+                              </p>
+                            </Card>
+                            <Card className="bg-card border-border p-4">
+                              <p className="text-[11px] text-muted-foreground">In Progress</p>
+                              <p className="mt-1 font-display text-2xl font-bold tabular-nums">
+                                {overview?.in_progress_count ?? 0}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                Active live drafts
+                              </p>
+                            </Card>
+                            <Card className="bg-card border-border p-4">
+                              <p className="text-[11px] text-muted-foreground">Total Votes Cast</p>
+                              <p className="mt-1 font-display text-2xl font-bold tabular-nums">
+                                {results.wrapped_stats.total_answers_cast}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                Across {results.questions.length} questions
+                              </p>
+                            </Card>
+                            <Card className="bg-card border-border p-4">
+                              <p className="text-[11px] text-muted-foreground">Top Leader</p>
+                              <p className="mt-1 truncate font-display text-lg font-bold">
+                                {results.wrapped_stats.most_nominated_member?.name ?? "—"}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                {results.wrapped_stats.most_nominated_member
+                                  ? `${results.wrapped_stats.most_nominated_member.nominations} leading categories`
+                                  : "Waiting for votes"}
+                              </p>
+                            </Card>
+                          </div>
+
+                          {/* Sub-view Switcher & Search */}
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="inline-flex rounded-full border border-border bg-background p-1">
+                              <button
+                                type="button"
+                                onClick={() => setResultsView("standings")}
+                                className={`rounded-full px-4 py-2 text-xs font-medium transition ${
+                                  resultsView === "standings"
+                                    ? "bg-primary text-primary-foreground"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                Question Standings ({results.questions.length})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setResultsView("submissions")}
+                                className={`rounded-full px-4 py-2 text-xs font-medium transition ${
+                                  resultsView === "submissions"
+                                    ? "bg-primary text-primary-foreground"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                Individual Ballots ({submissions.length})
+                              </button>
+                            </div>
+
+                            {resultsView === "standings" && (
+                              <Input
+                                type="text"
+                                value={resultsSearch}
+                                onChange={(e) => setResultsSearch(e.target.value)}
+                                placeholder="Filter questions or leaders..."
+                                className="w-full bg-background text-xs sm:w-64"
+                              />
+                            )}
+                          </div>
+
+                          {resultsView === "standings" ? (
+                            <div className="grid gap-4 md:grid-cols-2">
+                              {filteredQuestions.map((q) => {
+                                const nonZero = q.standings.filter((s) => s.votes > 0);
+                                const zeroCount = q.standings.length - nonZero.length;
+                                const showAll = Boolean(expandedZeroIds[q.question_id]);
+                                const visibleStandings = showAll ? q.standings : nonZero;
+
+                                return (
+                                  <Card
+                                    key={q.question_id}
+                                    className="flex flex-col justify-between bg-card border-border"
+                                  >
+                                    <CardHeader className="pb-3">
+                                      <div className="flex items-start justify-between gap-2">
+                                        <CardTitle className="text-base leading-snug">
+                                          {q.title}
+                                        </CardTitle>
+                                        <Badge variant="outline" className="shrink-0 text-[10px]">
+                                          {q.total_responses} {q.total_responses === 1 ? "vote" : "votes"}
+                                        </Badge>
+                                      </div>
+
+                                      {q.winners.length > 0 && (
+                                        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-background/70 px-3 py-2">
+                                          <Badge variant="secondary" className="text-[10px]">
+                                            {q.is_tie ? "Tie" : "Leader"}
+                                          </Badge>
+                                          <span className="text-xs font-semibold text-foreground">
+                                            {q.winners.map((w) => w.label).join(" & ")}
+                                          </span>
+                                          <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+                                            {q.winners[0].percentage}%
+                                          </span>
+                                        </div>
+                                      )}
+
+                                      {q.average_rating !== null && (
+                                        <CardDescription className="pt-1">
+                                          Average rating: {q.average_rating} / 5
+                                        </CardDescription>
+                                      )}
+                                    </CardHeader>
+
+                                    <CardContent className="space-y-3">
+                                      {q.standings.length > 0 && nonZero.length === 0 && !showAll ? (
+                                        <p className="text-xs text-muted-foreground">
+                                          No votes cast yet.
+                                        </p>
+                                      ) : (
+                                        <div className="space-y-2.5">
+                                          {visibleStandings.map((s) => (
+                                            <div key={s.option_id} className="space-y-1">
+                                              <div className="flex items-center justify-between text-xs">
+                                                <span className="truncate pr-2 font-medium">
+                                                  {s.label}
+                                                </span>
+                                                <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                                                  {s.votes} ({s.percentage}%)
+                                                </span>
+                                              </div>
+                                              <Progress value={s.percentage} className="h-1.5" />
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+
+                                      {zeroCount > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setExpandedZeroIds((prev) => ({
+                                              ...prev,
+                                              [q.question_id]: !showAll,
+                                            }))
+                                          }
+                                          className="text-[11px] font-medium text-muted-foreground transition hover:text-foreground"
+                                        >
+                                          {showAll
+                                            ? "Hide 0-vote options"
+                                            : `+ Show ${zeroCount} with 0 votes`}
+                                        </button>
+                                      )}
+
+                                      {q.text_responses.length > 0 && (
+                                        <div className="max-h-48 space-y-2 overflow-y-auto pr-1 [scrollbar-width:thin]">
+                                          {q.text_responses.map((tr) => (
+                                            <div
+                                              key={tr.submission_id}
+                                              className="rounded-2xl border border-border bg-background p-3 text-xs"
+                                            >
+                                              <p className="text-foreground">
+                                                &ldquo;{tr.text}&rdquo;
+                                              </p>
+                                              <p className="mt-1 text-[11px] text-muted-foreground">
+                                                — {tr.respondent}
+                                              </p>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </CardContent>
+                                  </Card>
+                                );
+                              })}
+                            </div>
+                          ) : submissions.length === 0 ? (
+                            <Card className="bg-card border-border p-10 text-center text-xs text-muted-foreground">
+                              No submissions or active drafts yet.
+                            </Card>
+                          ) : (
+                            <Card className="bg-card border-border overflow-hidden">
+                              <CardContent className="p-0">
+                                <Table>
+                                  <TableHeader>
+                                    <TableRow className="border-border">
+                                      <TableHead>Respondent</TableHead>
+                                      <TableHead>Status</TableHead>
+                                      <TableHead>Answered</TableHead>
+                                      <TableHead>Updated</TableHead>
+                                      <TableHead className="text-right">Inspect</TableHead>
+                                    </TableRow>
+                                  </TableHeader>
+                                  <TableBody>
+                                    {submissions.map((sub) => {
+                                      const answered = sub.answers.filter(
+                                        (a) => a.display_value !== "—"
+                                      ).length;
+                                      return (
+                                        <TableRow
+                                          key={sub.id}
+                                          onClick={() => {
+                                            setInspectTitle(
+                                              sub.participant_name ?? "Anonymous Submission"
+                                            );
+                                            setInspectedSubmission(sub);
+                                          }}
+                                          className="cursor-pointer border-border"
+                                        >
+                                          <TableCell className="font-medium">
+                                            {sub.participant_name ?? "Anonymous"}
+                                          </TableCell>
+                                          <TableCell>
+                                            <Badge
+                                              variant={
+                                                sub.status === "in_progress"
+                                                  ? "outline"
+                                                  : "secondary"
+                                              }
+                                              className="gap-1.5 text-[11px]"
+                                            >
+                                              {sub.status === "in_progress" && (
+                                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                                              )}
+                                              {sub.status === "in_progress"
+                                                ? "In Progress"
+                                                : "Submitted"}
+                                            </Badge>
+                                          </TableCell>
+                                          <TableCell className="font-mono text-xs text-muted-foreground">
+                                            {answered}/{sub.answers.length}
+                                          </TableCell>
+                                          <TableCell className="font-mono text-xs text-muted-foreground">
+                                            {new Date(sub.submitted_at).toLocaleString()}
+                                          </TableCell>
+                                          <TableCell className="text-right text-xs text-muted-foreground">
+                                            Inspect →
+                                          </TableCell>
+                                        </TableRow>
+                                      );
+                                    })}
+                                  </TableBody>
+                                </Table>
+                              </CardContent>
+                            </Card>
+                          )}
+                        </div>
+                      );
+                    })()
+                  )}
+                </motion.div>
+              )}
+
+              {/* TAB 5: PRESENTATION STUDIO */}
+              {tab === "presentation" && poll && (
+                <motion.div
+                  key="tab-presentation"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ type: "spring", stiffness: 360, damping: 32 }}
+                >
+                  <PresentationStudio
+                    poll={poll}
+                    questions={questions}
+                    onSaved={() => fetchOverview(poll.id)}
+                    onLaunchCeremony={handleLaunchCeremony}
+                    onToast={(title, description) =>
+                      pushToast({ title, description })
+                    }
+                  />
+                </motion.div>
+              )}
+
+              {/* TAB 6: SETTINGS */}
+              {tab === "settings" && poll && (
+                <motion.div
+                  key="tab-settings"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ type: "spring", stiffness: 360, damping: 32 }}
+                  className="max-w-2xl space-y-6"
+                >
+                  <Card className="bg-card border-border">
+                    <CardHeader>
+                      <div className="flex items-center gap-2">
+                        <AppIcon icon={Settings01Icon} size={16} />
+                        <CardTitle className="text-base">Poll & Form Configuration</CardTitle>
+                      </div>
+                      <CardDescription>
+                        Customize branding, copy, and anonymity behavior for{" "}
+                        <span className="font-mono text-foreground">/vote?poll={poll.slug}</span>.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <form onSubmit={handleSaveSettings} className="space-y-4">
+                        <div>
+                          <label className="text-xs text-muted-foreground">Title</label>
+                          <Input
+                            value={settingsDraft.title ?? ""}
+                            onChange={(e) =>
+                              setSettingsDraft((s) => ({ ...s, title: e.target.value }))
+                            }
+                            className="mt-1"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs text-muted-foreground">Description</label>
+                          <Input
+                            value={settingsDraft.description ?? ""}
+                            onChange={(e) =>
+                              setSettingsDraft((s) => ({ ...s, description: e.target.value }))
+                            }
+                            className="mt-1"
+                          />
+                        </div>
+
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <label className="text-xs text-muted-foreground">Completion Headline</label>
+                            <Input
+                              value={settingsDraft.completion_headline ?? ""}
+                              onChange={(e) =>
+                                setSettingsDraft((s) => ({
+                                  ...s,
+                                  completion_headline: e.target.value,
+                                }))
+                              }
+                              className="mt-1"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs text-muted-foreground">Completion Message</label>
+                            <Input
+                              value={settingsDraft.completion_message ?? ""}
+                              onChange={(e) =>
+                                setSettingsDraft((s) => ({
+                                  ...s,
+                                  completion_message: e.target.value,
+                                }))
+                              }
+                              className="mt-1"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="text-xs text-muted-foreground">
+                            Identity & Anonymity Mode
+                          </label>
+                          <Select
+                            value={settingsDraft.identity_mode ?? "identified_pin"}
+                            onValueChange={(val) =>
+                              setSettingsDraft((s) => ({
+                                ...s,
+                                identity_mode: val as IdentityMode,
+                              }))
+                            }
+                            className="mt-1.5"
+                            options={[
+                              {
+                                value: "identified_pin",
+                                label: "Identified (Name + PIN, responses linked to member)",
+                              },
+                              {
+                                value: "hybrid_unlinked",
+                                label: "Verified Secret Ballot (Name + PIN, responses unlinked)",
+                              },
+                              {
+                                value: "full_anonymous",
+                                label: "Fully Anonymous (Open link, no name or PIN required)",
+                              },
+                            ]}
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between pt-2">
+                          <Button type="submit">
+                            {settingsSaved ? "Saved!" : "Save Settings"}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="sm"
+                            onClick={handleDeletePoll}
+                          >
+                            <AppIcon icon={Delete02Icon} size={14} /> Delete Poll
+                          </Button>
+                        </div>
+                      </form>
+                    </CardContent>
+                  </Card>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </main>
+        </div>
+      </div>
+
+      <AdminAiDock
+        pollId={poll?.id}
+        pollTitle={poll?.title}
+        onMutated={async () => {
+          await fetchOverview(poll?.id);
+          if (poll?.id) await fetchResults(poll.id);
+        }}
+      />
+
+      {/* Cmd+F Command Palette */}
+      <CommandPalette
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        items={commandItems}
+      />
+
+      {/* shadcn Confirmation Dialog */}
+      <ConfirmDialog
+        open={confirmState.open}
+        onOpenChange={(open) => setConfirmState((s) => ({ ...s, open }))}
+        title={confirmState.title}
+        description={confirmState.description}
+        confirmLabel={confirmState.confirmLabel}
+        destructive={confirmState.destructive}
+        infoOnly={confirmState.infoOnly}
+        onConfirm={confirmState.onConfirm}
+      />
+
+      {/* shadcn Toast Viewport with Undo */}
+      <ToastViewport
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+
+      {/* New Poll Modal */}
+      <AnimatePresence>
+        {newPollModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-xs"
+            onClick={() => setNewPollModalOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ type: "spring", stiffness: 380, damping: 28 }}
+              className="w-full max-w-md"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Card className="bg-card border-border">
+                <CardHeader>
+                  <CardTitle>Create New Poll or Form</CardTitle>
+                  <CardDescription>
+                    Spin up an independent poll, awards ballot, or anonymous survey.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleCreatePoll} className="space-y-4">
+                    <div>
+                      <label className="text-xs text-muted-foreground">Title</label>
+                      <Input
+                        value={newPollTitle}
+                        onChange={(e) => setNewPollTitle(e.target.value)}
+                        placeholder="e.g. Q4 Team Retrospective"
+                        className="mt-1"
+                        autoFocus
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground">Description</label>
+                      <Input
+                        value={newPollDesc}
+                        onChange={(e) => setNewPollDesc(e.target.value)}
+                        placeholder="Optional subtitle"
+                        className="mt-1"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground">Identity Mode</label>
+                      <Select
+                        value={newPollMode}
+                        onValueChange={(val) => setNewPollMode(val as IdentityMode)}
+                        className="mt-1.5"
+                        options={[
+                          { value: "identified_pin", label: "Identified (Name + PIN)" },
+                          {
+                            value: "hybrid_unlinked",
+                            label: "Verified Secret Ballot (Unlinked)",
+                          },
+                          { value: "full_anonymous", label: "Fully Anonymous (Open Link)" },
+                        ]}
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setNewPollModalOpen(false)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit">Create Poll</Button>
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Edit Respondent Modal */}
+      <AnimatePresence>
+        {editingParticipant && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-xs"
+            onClick={() => setEditingParticipant(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ type: "spring", stiffness: 380, damping: 28 }}
+              className="w-full max-w-md"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Card className="bg-card border-border">
+                <CardHeader>
+                  <CardTitle className="text-lg">Edit Respondent</CardTitle>
+                  <CardDescription>
+                    Update name, email, or phone number without changing their invite code or PIN.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleUpdateParticipant} className="space-y-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground">Name</label>
+                      <Input
+                        value={editMemberName}
+                        onChange={(e) => setEditMemberName(e.target.value)}
+                        placeholder="Respondent name"
+                        autoFocus
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground">
+                        Email (optional)
+                      </label>
+                      <Input
+                        type="email"
+                        value={editMemberEmail}
+                        onChange={(e) => setEditMemberEmail(e.target.value)}
+                        placeholder="name@example.com"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground">
+                        Phone number (optional)
+                      </label>
+                      <Input
+                        type="tel"
+                        value={editMemberPhone}
+                        onChange={(e) => setEditMemberPhone(e.target.value)}
+                        placeholder="+1 555 012 3456"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setEditingParticipant(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit" disabled={editSaving || !editMemberName.trim()}>
+                        {editSaving ? "Saving..." : "Save Changes"}
+                      </Button>
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Individual Response Inspector Modal */}
+      <AnimatePresence>
+        {(inspectedSubmission || inspectLoading) && (() => {
+          const allAnswers = inspectedSubmission?.answers ?? [];
+          const answeredCount = allAnswers.filter((a) => a.display_value !== "—").length;
+          const totalCount = allAnswers.length;
+          const progressPct = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
+          const qSearch = inspectSearch.trim().toLowerCase();
+          const filteredAnswers = allAnswers
+            .map((ans, idx) => ({ ans, idx }))
+            .filter(({ ans }) => {
+              const isAnswered = ans.display_value !== "—";
+              if (inspectFilter === "answered" && !isAnswered) return false;
+              if (inspectFilter === "unanswered" && isAnswered) return false;
+              if (!qSearch) return true;
+              return (
+                ans.question_title.toLowerCase().includes(qSearch) ||
+                ans.display_value.toLowerCase().includes(qSearch)
+              );
+            });
+          const initials = (inspectTitle || "A")
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((p) => p[0]?.toUpperCase() ?? "")
+            .join("");
+
+          const closeInspector = () => {
+            setInspectedSubmission(null);
+            setInspectLoading(false);
+            setInspectFilter("all");
+            setInspectSearch("");
+          };
+
+          return (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-sm"
+              onClick={closeInspector}
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 10 }}
+                transition={{ type: "spring", stiffness: 380, damping: 28 }}
+                className="w-full max-w-4xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <Card className="flex max-h-[86vh] flex-col overflow-hidden bg-card border-border shadow-2xl">
+                  <CardHeader className="space-y-4 border-b border-border pb-4">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex items-center gap-3.5">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-secondary font-display text-sm font-bold text-foreground">
+                          {initials}
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <CardTitle className="text-lg">{inspectTitle}</CardTitle>
+                            {inspectedSubmission && (
+                              <Badge
+                                variant={
+                                  inspectedSubmission.status === "in_progress"
+                                    ? "outline"
+                                    : "secondary"
+                                }
+                                className="gap-1.5 text-[11px]"
+                              >
+                                {inspectedSubmission.status === "in_progress" && (
+                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                                )}
+                                {inspectedSubmission.status === "in_progress"
+                                  ? "Live Draft"
+                                  : "Submitted"}
+                              </Badge>
+                            )}
+                          </div>
+                          <CardDescription className="mt-0.5 text-xs">
+                            {inspectedSubmission
+                              ? inspectedSubmission.status === "in_progress"
+                                ? `Last active ${new Date(inspectedSubmission.submitted_at).toLocaleString()}`
+                                : `Completed ${new Date(inspectedSubmission.submitted_at).toLocaleString()}`
+                              : "Loading response..."}
+                          </CardDescription>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          variant={hideAnswers ? "default" : "outline"}
+                          size="sm"
+                          onClick={toggleHideAnswers}
+                          className="gap-1.5 text-xs"
+                        >
+                          <AppIcon icon={hideAnswers ? SquareLock02Icon : ViewIcon} size={13} />
+                          {hideAnswers ? "Reveal" : "Hide"}
+                        </Button>
+                        <Button variant="ghost" size="icon" onClick={closeInspector}>
+                          <AppIcon icon={Cancel01Icon} size={16} />
+                        </Button>
+                      </div>
+                    </div>
+
+                    {!inspectLoading && inspectedSubmission && (
+                      <div className="space-y-3">
+                        <div className="flex items-center gap-3">
+                          <Progress value={progressPct} className="h-1.5 flex-1" />
+                          <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                            {answeredCount}/{totalCount} answered ({progressPct}%)
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="inline-flex rounded-full border border-border bg-background p-1">
+                            {(
+                              [
+                                { id: "all", label: `All (${totalCount})` },
+                                { id: "answered", label: `Answered (${answeredCount})` },
+                                {
+                                  id: "unanswered",
+                                  label: `Pending (${totalCount - answeredCount})`,
+                                },
+                              ] as const
+                            ).map((tab) => (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setInspectFilter(tab.id)}
+                                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                                  inspectFilter === tab.id
+                                    ? "bg-primary text-primary-foreground"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                {tab.label}
+                              </button>
+                            ))}
+                          </div>
+                          <Input
+                            type="text"
+                            value={inspectSearch}
+                            onChange={(e) => setInspectSearch(e.target.value)}
+                            placeholder="Filter questions or answers..."
+                            className="h-8 w-full bg-background text-xs sm:w-64"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </CardHeader>
+
+                  <CardContent className="overflow-y-auto p-5 [scrollbar-width:thin]">
+                    {inspectLoading ? (
+                      <div className="py-12 text-center text-xs text-muted-foreground">
+                        Loading answers...
+                      </div>
+                    ) : filteredAnswers.length === 0 ? (
+                      <div className="py-12 text-center text-xs text-muted-foreground">
+                        No matching questions.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        {filteredAnswers.map(({ ans, idx }) => {
+                          const isAnswered = ans.display_value !== "—";
+                          return (
+                            <div
+                              key={ans.question_id}
+                              className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
+                                isAnswered
+                                  ? "border-border bg-background"
+                                  : "border-border/50 bg-background/40 opacity-65"
+                              }`}
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5">
+                                    <Badge variant="outline" className="px-2 py-0.5 text-[10px] font-mono">
+                                      Q{idx + 1}
+                                    </Badge>
+                                    <span className="text-[11px] text-muted-foreground">
+                                      {QUESTION_TYPE_LABELS[ans.question_type]}
+                                    </span>
+                                  </div>
+                                  <span
+                                    className={`h-2 w-2 rounded-full ${
+                                      isAnswered ? "bg-foreground/80" : "bg-muted-foreground/30"
+                                    }`}
+                                  />
+                                </div>
+                                <p className="mt-2 text-sm font-medium leading-snug text-foreground">
+                                  {ans.question_title}
+                                </p>
+                              </div>
+
+                              <div className="mt-3 pt-2.5 border-t border-border/60">
+                                {hideAnswers && isAnswered ? (
+                                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/70 px-2.5 py-1 text-[11px] text-muted-foreground select-none">
+                                    <AppIcon icon={SquareLock02Icon} size={11} />
+                                    Hidden in discreet mode
+                                  </span>
+                                ) : !isAnswered ? (
+                                  <span className="text-xs italic text-muted-foreground">
+                                    Not answered yet
+                                  </span>
+                                ) : ans.question_type === "multiple_choice" ? (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {ans.display_value.split(", ").map((item, i) => (
+                                      <Badge key={i} variant="secondary" className="text-xs">
+                                        {item}
+                                      </Badge>
+                                    ))}
+                                  </div>
+                                ) : ans.question_type === "single_choice" ? (
+                                  <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1">
+                                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-secondary text-[10px] font-semibold text-foreground">
+                                      {ans.display_value.slice(0, 2).toUpperCase()}
+                                    </span>
+                                    <span className="text-xs font-medium text-foreground">
+                                      {ans.display_value}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <p className="text-sm font-medium text-foreground">
+                                    {ans.display_value}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </motion.div>
+            </motion.div>
+          );
+        })()}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function KpiCard({
+  label,
+  value,
+  sub,
+  delay = 0,
+}: {
+  label: string;
+  badge?: string;
+  value: number;
+  trend?: string;
+  sub: string;
+  delay?: number;
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ type: "spring", stiffness: 360, damping: 28, delay }}
+      whileHover={{ y: -2 }}
+    >
+      <Card className="bg-card border-border transition-colors">
+        <CardHeader className="pb-1">
+          <CardDescription className="text-xs font-medium">{label}</CardDescription>
+          <CardTitle className="pt-1 font-display text-3xl font-bold tabular-nums">
+            {value}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="pt-0">
+          <p className="text-xs text-muted-foreground">{sub}</p>
+        </CardContent>
+      </Card>
+    </motion.div>
+  );
+}
+
+function StatusBadge({ status }: { status: ParticipantAdmin["voting_status"] }) {
+  if (status === "completed") {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground">
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+        Done
+      </span>
+    );
+  }
+  if (status === "in_progress") {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground">
+        <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+        In Process
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+      <span className="h-1.5 w-1.5 rounded-full bg-zinc-600" />
+      Not Started
+    </span>
+  );
+}
