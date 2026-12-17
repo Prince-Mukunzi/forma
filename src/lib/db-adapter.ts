@@ -1,5 +1,4 @@
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { Pool } from "pg";
 import { getDataDir } from "./auth";
 
@@ -36,6 +35,18 @@ export function getPostgresUrl(): string | null {
   return null;
 }
 
+function sanitizePgUrl(rawUrl: string): { connectionString: string; useSsl: boolean } {
+  const isLocal = rawUrl.includes("localhost") || rawUrl.includes("127.0.0.1");
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.delete("sslmode");
+    parsed.searchParams.delete("supa");
+    return { connectionString: parsed.toString(), useSsl: !isLocal };
+  } catch {
+    return { connectionString: rawUrl, useSsl: !isLocal };
+  }
+}
+
 function toPgParams(sql: string): string {
   let idx = 0;
   let inSingleQuote = false;
@@ -60,20 +71,28 @@ function toPgParams(sql: string): string {
   return out;
 }
 
+interface SqliteLike {
+  exec(sql: string): void;
+  prepare(sql: string): {
+    all(...params: unknown[]): unknown[];
+    get(...params: unknown[]): unknown;
+    run(...params: unknown[]): { changes: number | bigint };
+  };
+}
+
 const globalForAdapter = globalThis as unknown as {
   __ffPgPool?: Pool;
-  __ffSqliteDb?: DatabaseSync;
+  __ffSqliteDb?: SqliteLike;
 };
 
 export function getPgPool(): Pool | null {
   const url = getPostgresUrl();
   if (!url) return null;
   if (!globalForAdapter.__ffPgPool) {
+    const { connectionString, useSsl } = sanitizePgUrl(url);
     globalForAdapter.__ffPgPool = new Pool({
-      connectionString: url,
-      ssl: url.includes("localhost") || url.includes("127.0.0.1")
-        ? undefined
-        : { rejectUnauthorized: false },
+      connectionString,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
       max: process.env.VERCEL ? 3 : 10,
       idleTimeoutMillis: 15000,
       connectionTimeoutMillis: 10000,
@@ -82,8 +101,19 @@ export function getPgPool(): Pool | null {
   return globalForAdapter.__ffPgPool;
 }
 
-export function getSqliteDb(): DatabaseSync {
+export function getSqliteDb(): SqliteLike {
   if (!globalForAdapter.__ffSqliteDb) {
+    const mod =
+      (
+        process as unknown as {
+          getBuiltinModule?: (id: string) => { DatabaseSync: new (path: string) => SqliteLike };
+        }
+      ).getBuiltinModule?.("node:sqlite") ??
+      // eslint-disable-next-line no-eval
+      (eval("require")("node:sqlite") as {
+        DatabaseSync: new (path: string) => SqliteLike;
+      });
+    const { DatabaseSync } = mod;
     const dbPath = path.join(getDataDir(), "studio.sqlite");
     const db = new DatabaseSync(dbPath);
     db.exec("PRAGMA journal_mode = WAL;");
@@ -155,14 +185,14 @@ export function getDbClient(): DbClient {
   const sqliteClient: DbClient = {
     isPostgres: false,
     async queryAll<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
-      return (db.prepare(sql) as unknown as { all: (...a: unknown[]) => T[] }).all(...params);
+      return db.prepare(sql).all(...params) as T[];
     },
     async queryOne<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | null> {
-      const row = (db.prepare(sql) as unknown as { get: (...a: unknown[]) => T | undefined }).get(...params);
+      const row = db.prepare(sql).get(...params) as T | undefined;
       return row ?? null;
     },
     async execute(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
-      const res = (db.prepare(sql) as unknown as { run: (...a: unknown[]) => { changes: number | bigint } }).run(...params);
+      const res = db.prepare(sql).run(...params);
       return { changes: Number(res.changes) };
     },
     async execDDL(sql: string): Promise<void> {
