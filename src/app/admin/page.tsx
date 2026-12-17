@@ -825,7 +825,7 @@ export default function AdminDashboardPage() {
                   type="password"
                   value={passcode}
                   onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Passcode (default: 2026)"
+                  placeholder="Enter organizer passcode"
                   autoFocus
                 />
                 {loginError && <p className="text-xs text-muted-foreground">{loginError}</p>}

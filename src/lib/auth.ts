@@ -1,23 +1,45 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { cookies } from "next/headers";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
-const SECRET_FILE = path.join(DATA_DIR, "session.secret");
+export function getDataDir(): string {
+  if (process.env.DATA_DIR) {
+    if (!fs.existsSync(process.env.DATA_DIR)) {
+      fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
+    }
+    return process.env.DATA_DIR;
+  }
+  const localDir = path.join(process.cwd(), ".data");
+  if (!process.env.VERCEL) {
+    try {
+      if (!fs.existsSync(localDir)) {
+        fs.mkdirSync(localDir, { recursive: true });
+      }
+      fs.accessSync(localDir, fs.constants.W_OK);
+      return localDir;
+    } catch {
+      // Fall back to tmpdir on read-only serverless filesystems
+    }
+  }
+  const tmpDir = path.join(os.tmpdir(), "forma-data");
+  if (!fs.existsSync(tmpDir)) {
+    fs.mkdirSync(tmpDir, { recursive: true });
+  }
+  return tmpDir;
+}
 
 function getSigningSecret(): string {
   if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16) {
     return process.env.AUTH_SECRET;
   }
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (fs.existsSync(SECRET_FILE)) {
-    return fs.readFileSync(SECRET_FILE, "utf8").trim();
+  const secretFile = path.join(getDataDir(), "session.secret");
+  if (fs.existsSync(secretFile)) {
+    return fs.readFileSync(secretFile, "utf8").trim();
   }
   const secret = crypto.randomBytes(32).toString("hex");
-  fs.writeFileSync(SECRET_FILE, secret, { mode: 0o600 });
+  fs.writeFileSync(secretFile, secret, { mode: 0o600 });
   return secret;
 }
 

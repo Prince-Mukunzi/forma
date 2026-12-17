@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { generateInviteCode, hashPasscode, verifyPasscode } from "./auth";
+import { generateInviteCode, getDataDir, hashPasscode, verifyPasscode } from "./auth";
 import {
   DEFAULT_CEREMONY_CONFIG,
   type CeremonyConfig,
@@ -23,9 +23,6 @@ import {
   SubmissionRecord,
 } from "./types";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
-const DB_PATH = path.join(DATA_DIR, "studio.sqlite");
-
 const SCHEMA_VERSION = 4;
 
 const globalForDb = globalThis as unknown as {
@@ -35,10 +32,8 @@ const globalForDb = globalThis as unknown as {
 
 function getRawDb(): DatabaseSync {
   if (!globalForDb.__ffStudioDb) {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const db = new DatabaseSync(DB_PATH);
+    const dbPath = path.join(getDataDir(), "studio.sqlite");
+    const db = new DatabaseSync(dbPath);
     db.exec("PRAGMA journal_mode = WAL;");
     db.exec("PRAGMA foreign_keys = ON;");
     globalForDb.__ffStudioDb = db;
