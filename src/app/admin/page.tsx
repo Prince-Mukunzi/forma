@@ -31,11 +31,7 @@ import {
   ViewIcon,
 } from "@hugeicons/core-free-icons";
 import type { IconSvgElement } from "@hugeicons/react";
-import {
-  InteractiveParticipationPie,
-  OverviewAreaChart,
-  ResultsAreaChart,
-} from "@/components/AdminCharts";
+import { ResultsAreaChart } from "@/components/AdminCharts";
 import { AdminAiDock } from "@/components/AdminAiDock";
 import { AdminOnboarding } from "@/components/AdminOnboarding";
 import { AppIcon } from "@/components/AppIcon";
@@ -1556,65 +1552,38 @@ export default function AdminDashboardPage() {
                   <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     <KpiCard
                       delay={0}
-                      label="Submissions"
-                      badge={
-                        poll.identity_mode === "full_anonymous"
-                          ? "Anonymous"
-                          : `${overview.completion_percentage}%`
-                      }
-                      value={overview.total_submissions}
-                      trend="Recorded responses"
-                      sub={
-                        poll.identity_mode === "identified_pin"
-                          ? "Click any respondent below to inspect"
-                          : poll.identity_mode === "hybrid_unlinked"
-                          ? "Unlinked secret ballots"
-                          : "Open anonymous form"
-                      }
+                      label="Roster"
+                      value={overview.total_participants}
+                      sub="Assigned respondents"
                     />
                     <KpiCard
                       delay={0.04}
-                      label="Roster Size"
-                      badge={poll.identity_mode === "full_anonymous" ? "Open" : "Verified"}
-                      value={overview.total_participants}
-                      trend="Assigned respondents"
-                      sub="Unique invite codes & PINs"
+                      label="Submissions"
+                      value={overview.total_submissions}
+                      sub={`${overview.completion_percentage}% completed`}
                     />
                     <KpiCard
                       delay={0.08}
                       label="In Progress"
-                      badge={`${overview.in_progress_count} active`}
                       value={overview.in_progress_count}
-                      trend="Currently filling out"
                       sub={`${overview.not_started_count} not started yet`}
                     />
                     <KpiCard
                       delay={0.12}
-                      label="Questions"
-                      badge={`${questions.length} items`}
-                      value={questions.length}
-                      trend="Polls, ratings & open text"
-                      sub="Customizable order & types"
+                      label="MVP"
+                      value={
+                        hideAnswers
+                          ? "Hidden"
+                          : results?.wrapped_stats.most_nominated_member?.name ?? "—"
+                      }
+                      sub={
+                        hideAnswers
+                          ? "Discreet mode active"
+                          : results?.wrapped_stats.most_nominated_member
+                          ? `${results.wrapped_stats.most_nominated_member.nominations} total votes`
+                          : "Waiting for votes"
+                      }
                     />
-                  </div>
-
-                  <div className="grid gap-4 lg:grid-cols-12">
-                    <div className="lg:col-span-8">
-                      <OverviewAreaChart
-                        participants={participants}
-                        questions={questions}
-                        totalSubmissions={overview.total_submissions}
-                      />
-                    </div>
-                    <div className="lg:col-span-4">
-                      <InteractiveParticipationPie
-                        completed={overview.completed_ballots}
-                        inProgress={overview.in_progress_count}
-                        notStarted={overview.not_started_count}
-                        totalSubmissions={overview.total_submissions}
-                        isAnonymous={poll.identity_mode === "full_anonymous"}
-                      />
-                    </div>
                   </div>
 
                   {poll.identity_mode !== "full_anonymous" && (
@@ -3317,7 +3286,7 @@ function KpiCard({
 }: {
   label: string;
   badge?: string;
-  value: number;
+  value: string | number;
   trend?: string;
   sub: string;
   delay?: number;
@@ -3332,7 +3301,7 @@ function KpiCard({
       <Card className="bg-card border-border transition-colors">
         <CardHeader className="pb-1">
           <CardDescription className="text-xs font-medium">{label}</CardDescription>
-          <CardTitle className="pt-1 font-display text-3xl font-bold tabular-nums">
+          <CardTitle className="truncate pt-1 font-display text-3xl font-bold tabular-nums">
             {value}
           </CardTitle>
         </CardHeader>
