@@ -37,6 +37,7 @@ import {
   ResultsAreaChart,
 } from "@/components/AdminCharts";
 import { AdminAiDock } from "@/components/AdminAiDock";
+import { AdminOnboarding } from "@/components/AdminOnboarding";
 import { AppIcon } from "@/components/AppIcon";
 import { CommandPalette, type CommandItem } from "@/components/CommandPalette";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -1014,6 +1015,20 @@ export default function AdminDashboardPage() {
           </Card>
         </motion.div>
       </div>
+    );
+  }
+
+  if (authenticated && polls.length === 0 && !poll) {
+    return (
+      <AdminOnboarding
+        userName={baSession?.user?.name ?? null}
+        onLogout={handleLogout}
+        onCreated={async (pollId) => {
+          setActivePollId(pollId);
+          await fetchOverview(pollId);
+          setTab("overview");
+        }}
+      />
     );
   }
 
