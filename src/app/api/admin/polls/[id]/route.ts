@@ -12,7 +12,7 @@ export async function PATCH(
 
   const { id } = await context.params;
   const body = await request.json();
-  const updated = updatePoll(id, body);
+  const updated = await updatePoll(id, body);
   if (!updated) {
     return NextResponse.json({ error: "Poll not found." }, { status: 404 });
   }
@@ -28,7 +28,7 @@ export async function DELETE(
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { id } = await context.params;
-  const deleted = deletePoll(id);
+  const deleted = await deletePoll(id);
   if (!deleted) {
     return NextResponse.json(
       { error: "Cannot delete the only remaining poll." },

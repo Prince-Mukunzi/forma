@@ -19,9 +19,9 @@ export async function GET(request: Request) {
 
   const stream = new ReadableStream({
     start(controller) {
-      const sendSnapshot = (eventType: string) => {
+      const sendSnapshot = async (eventType: string) => {
         try {
-          const overview = getAdminOverview(pollId);
+          const overview = await getAdminOverview(pollId);
           const payload = JSON.stringify({ eventType, ...overview });
           controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
         } catch {

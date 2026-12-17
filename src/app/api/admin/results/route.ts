@@ -9,13 +9,13 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const pollId = searchParams.get("pollId") || getDefaultPoll()?.id;
+  const pollId = searchParams.get("pollId") || (await getDefaultPoll())?.id;
   if (!pollId) {
     return NextResponse.json({ error: "No project found." }, { status: 404 });
   }
 
   try {
-    const results = calculatePollResults(pollId, true);
+    const results = await calculatePollResults(pollId, true);
     return NextResponse.json(results);
   } catch (err) {
     if (err instanceof Error && err.message === "RESULTS_LOCKED") {

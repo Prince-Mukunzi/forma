@@ -32,7 +32,7 @@ export async function POST(request: Request) {
       apiKey?: string;
     };
 
-    const poll = getPollByIdOrSlug(body.pollId);
+    const poll = await getPollByIdOrSlug(body.pollId);
     if (!poll) {
       return NextResponse.json({ error: "Poll not found." }, { status: 404 });
     }
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const results = calculatePollResults(poll.id, false);
+    const results = await calculatePollResults(poll.id, false);
     const tone =
       body.tone?.trim() ||
       poll.ceremony_config?.ai_tone ||
@@ -167,7 +167,7 @@ Return ONLY valid JSON matching this exact schema:
           : {},
     };
 
-    const updated = updatePoll(poll.id, {
+    const updated = await updatePoll(poll.id, {
       ceremony_config: {
         ai_tone: tone,
         ...story,

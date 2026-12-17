@@ -20,7 +20,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const record = getParticipantAuthRecord(participantId);
+    const record = await getParticipantAuthRecord(participantId);
     if (!record) {
       return NextResponse.json({ error: "Participant not found." }, { status: 404 });
     }
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const poll = getPollByIdOrSlug(record.poll_id);
+    const poll = await getPollByIdOrSlug(record.poll_id);
     if (!poll || (poll.status !== "open" && record.voting_status !== "completed")) {
       return NextResponse.json(
         { error: "This poll is currently closed by the organizer." },
@@ -43,8 +43,8 @@ export async function POST(request: Request) {
     let draftAnswers = {};
     let currentQuestionIndex = 0;
     if (record.voting_status !== "completed") {
-      draftAnswers = startOrResumeVotingSession(poll.id, record.id);
-      currentQuestionIndex = getVotingSessionProgress(record.id).currentQuestionIndex;
+      draftAnswers = await startOrResumeVotingSession(poll.id, record.id);
+      currentQuestionIndex = (await getVotingSessionProgress(record.id)).currentQuestionIndex;
       broadcastAdminUpdate("participant_started");
     }
 

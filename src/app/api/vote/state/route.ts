@@ -25,11 +25,11 @@ export async function GET(request: Request) {
   } | null = null;
 
   if (inviteCode) {
-    preselectedParticipant = getParticipantByInviteCode(inviteCode);
+    preselectedParticipant = await getParticipantByInviteCode(inviteCode);
   }
 
   const poll =
-    getPollByIdOrSlug(pollParam || preselectedParticipant?.poll_id) ?? listPolls()[0] ?? null;
+    await getPollByIdOrSlug(pollParam || preselectedParticipant?.poll_id) ?? (await listPolls())[0] ?? null;
 
   if (!poll) {
     return NextResponse.json({
@@ -44,8 +44,8 @@ export async function GET(request: Request) {
   }
 
   const participants =
-    poll.identity_mode === "full_anonymous" ? [] : listParticipantsPublic(poll.id);
-  const questions = listQuestionsWithOptions(poll.id);
+    poll.identity_mode === "full_anonymous" ? [] : await listParticipantsPublic(poll.id);
+  const questions = await listQuestionsWithOptions(poll.id);
 
   const session = await getVoterSession();
   let currentParticipant = null;
@@ -53,12 +53,12 @@ export async function GET(request: Request) {
   let currentQuestionIndex = 0;
 
   if (session && poll.identity_mode !== "full_anonymous") {
-    const found = getParticipantPublicById(session.sub);
+    const found = await getParticipantPublicById(session.sub);
     if (found && found.poll_id === poll.id) {
       currentParticipant = found;
       if (found.voting_status === "in_progress") {
-        draftAnswers = startOrResumeVotingSession(poll.id, found.id);
-        currentQuestionIndex = getVotingSessionProgress(found.id).currentQuestionIndex;
+        draftAnswers = await startOrResumeVotingSession(poll.id, found.id);
+        currentQuestionIndex = (await getVotingSessionProgress(found.id)).currentQuestionIndex;
       }
     }
   }

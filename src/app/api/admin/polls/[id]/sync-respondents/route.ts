@@ -22,7 +22,7 @@ export async function POST(
       questionId?: string;
     };
 
-    const participants = listParticipantsAdmin(pollId);
+    const participants = await listParticipantsAdmin(pollId);
     if (participants.length === 0) {
       return NextResponse.json(
         { error: "No respondents in this poll yet. Add respondents first." },
@@ -30,7 +30,7 @@ export async function POST(
       );
     }
 
-    const questions = listQuestionsWithOptions(pollId).filter(
+    const questions = (await listQuestionsWithOptions(pollId)).filter(
       (q) =>
         (q.question_type === "single_choice" || q.question_type === "multiple_choice") &&
         (!body.questionId || q.id === body.questionId)
@@ -41,7 +41,7 @@ export async function POST(
       const existingLabels = new Set(q.options.map((o) => o.label.trim().toLowerCase()));
       for (const p of participants) {
         if (!existingLabels.has(p.name.trim().toLowerCase())) {
-          addQuestionOption({
+          await addQuestionOption({
             question_id: q.id,
             label: p.name,
             description: null,

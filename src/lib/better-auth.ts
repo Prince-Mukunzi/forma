@@ -3,7 +3,7 @@ import { getMigrations } from "better-auth/db/migration";
 import { nextCookies } from "better-auth/next-js";
 import { username } from "better-auth/plugins";
 import { getSigningSecret } from "./auth";
-import { getRawDb } from "./db";
+import { getPgPool, getSqliteDb } from "./db-adapter";
 
 function resolveBaseUrl(): string {
   if (process.env.BETTER_AUTH_URL) return process.env.BETTER_AUTH_URL;
@@ -27,7 +27,7 @@ function resolveTrustedOrigins(): string[] {
 }
 
 export const auth = betterAuth({
-  database: getRawDb(),
+  database: getPgPool() ?? getSqliteDb(),
   baseURL: resolveBaseUrl(),
   trustedOrigins: resolveTrustedOrigins(),
   secret: process.env.BETTER_AUTH_SECRET || getSigningSecret(),

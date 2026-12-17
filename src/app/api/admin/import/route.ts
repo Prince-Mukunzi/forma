@@ -57,7 +57,7 @@ export async function POST(request: Request) {
       rawText?: string;
     };
 
-    const poll = getPollByIdOrSlug(body.pollId) ?? getDefaultPoll();
+    const poll = await getPollByIdOrSlug(body.pollId) ?? await getDefaultPoll();
     if (!poll) {
       return NextResponse.json({ error: "No project found." }, { status: 404 });
     }
@@ -68,7 +68,7 @@ export async function POST(request: Request) {
 
     if (body.type === "respondents") {
       const existingNames = new Set(
-        listParticipantsAdmin(poll.id).map((p) => p.name.trim().toLowerCase())
+        (await listParticipantsAdmin(poll.id)).map((p) => p.name.trim().toLowerCase())
       );
 
       let items: { name: string; email?: string | null; phone?: string | null; pin?: string }[] = [];
@@ -144,7 +144,7 @@ export async function POST(request: Request) {
           continue;
         }
         existingNames.add(key);
-        createParticipant({
+        await createParticipant({
           poll_id: poll.id,
           name: item.name,
           email: item.email,
@@ -252,7 +252,7 @@ export async function POST(request: Request) {
       let importedCount = 0;
       for (const item of items) {
         if (!item.title) continue;
-        const created = createQuestion({
+        const created = await createQuestion({
           poll_id: poll.id,
           title: item.title,
           description: item.description ?? "",
@@ -263,7 +263,7 @@ export async function POST(request: Request) {
           special_instruction: item.special_instruction ?? null,
         });
         for (const opt of item.options ?? []) {
-          addQuestionOption({
+          await addQuestionOption({
             question_id: created.id,
             label: opt.label,
             description: opt.description ?? null,

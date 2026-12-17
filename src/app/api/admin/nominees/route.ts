@@ -27,7 +27,7 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    const option = addQuestionOption({
+    const option = await addQuestionOption({
       question_id: questionId,
       label,
       description: body.description ?? body.tagline,

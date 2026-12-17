@@ -20,7 +20,7 @@ export async function PATCH(
       phone?: string | null;
       regenerate_pin?: boolean;
     };
-    const updated = updateParticipant(id, body);
+    const updated = await updateParticipant(id, body);
     if (!updated) {
       return NextResponse.json({ error: "Participant not found." }, { status: 404 });
     }
@@ -41,7 +41,7 @@ export async function DELETE(
   }
 
   const { id } = await context.params;
-  const deleted = deleteParticipant(id);
+  const deleted = await deleteParticipant(id);
   if (!deleted) {
     return NextResponse.json({ error: "Participant not found." }, { status: 404 });
   }

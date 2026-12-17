@@ -21,7 +21,7 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const pollId = searchParams.get("pollId") || getDefaultPoll()?.id;
+  const pollId = searchParams.get("pollId") || (await getDefaultPoll())?.id;
   if (!pollId) {
     return NextResponse.json({ error: "No project found." }, { status: 404 });
   }
@@ -29,13 +29,13 @@ export async function GET(request: Request) {
   const format = searchParams.get("format") === "csv" ? "csv" : "json";
 
   try {
-    const poll = getPollByIdOrSlug(pollId);
+    const poll = await getPollByIdOrSlug(pollId);
     if (!poll) {
       return NextResponse.json({ error: "Poll not found." }, { status: 404 });
     }
 
     if (type === "respondents") {
-      const participants = listParticipantsAdmin(poll.id);
+      const participants = await listParticipantsAdmin(poll.id);
       if (format === "csv") {
         const rows = [
           ["Name", "Email", "Phone", "Invite Code", "PIN", "Status"].join(","),
@@ -80,7 +80,7 @@ export async function GET(request: Request) {
     }
 
     if (type === "questions") {
-      const questions = listQuestionsWithOptions(poll.id);
+      const questions = await listQuestionsWithOptions(poll.id);
       if (format === "csv") {
         const rows = [
           [
@@ -141,8 +141,8 @@ export async function GET(request: Request) {
     }
 
     if (type === "submissions") {
-      const submissions = listAllSubmissions(poll.id);
-      const questions = listQuestionsWithOptions(poll.id);
+      const submissions = await listAllSubmissions(poll.id);
+      const questions = await listQuestionsWithOptions(poll.id);
       if (format === "csv") {
         const header = [
           "Respondent",
@@ -174,7 +174,7 @@ export async function GET(request: Request) {
       });
     }
 
-    const results = calculatePollResults(pollId, true);
+    const results = await calculatePollResults(pollId, true);
 
     if (format === "csv") {
       const rows: string[] = [

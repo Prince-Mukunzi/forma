@@ -13,7 +13,7 @@ export async function DELETE(
   }
 
   const { id } = await context.params;
-  const deleted = deleteQuestionOption(id);
+  const deleted = await deleteQuestionOption(id);
   if (!deleted) {
     return NextResponse.json({ error: "Option not found." }, { status: 404 });
   }

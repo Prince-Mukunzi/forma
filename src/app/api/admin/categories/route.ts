@@ -25,11 +25,11 @@ export async function POST(request: Request) {
     if (!body.title?.trim()) {
       return NextResponse.json({ error: "Question title is required." }, { status: 400 });
     }
-    const targetPollId = body.poll_id || getDefaultPoll()?.id;
+    const targetPollId = body.poll_id || (await getDefaultPoll())?.id;
     if (!targetPollId) {
       return NextResponse.json({ error: "No project found." }, { status: 404 });
     }
-    const question = createQuestion({
+    const question = await createQuestion({
       poll_id: targetPollId,
       title: body.title,
       description: body.description,

@@ -7,7 +7,7 @@ import type { IdentityMode } from "@/lib/types";
 export async function GET() {
   const session = await getAdminSession();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  return NextResponse.json({ polls: listPolls() });
+  return NextResponse.json({ polls: await listPolls() });
 }
 
 export async function POST(request: Request) {
@@ -24,7 +24,7 @@ export async function POST(request: Request) {
     if (!body.title?.trim()) {
       return NextResponse.json({ error: "Poll title is required." }, { status: 400 });
     }
-    const poll = createPoll({
+    const poll = await createPoll({
       title: body.title,
       description: body.description,
       identity_mode: body.identity_mode,

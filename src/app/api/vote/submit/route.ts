@@ -16,7 +16,7 @@ export async function POST(request: Request) {
       answers?: SubmissionAnswerInput[];
     };
 
-    const poll = getPollByIdOrSlug(body.pollId);
+    const poll = await getPollByIdOrSlug(body.pollId);
     if (!poll) {
       return NextResponse.json({ error: "Poll not found." }, { status: 404 });
     }
@@ -33,7 +33,7 @@ export async function POST(request: Request) {
           { status: 401 }
         );
       }
-      const participant = getParticipantPublicById(session.sub);
+      const participant = await getParticipantPublicById(session.sub);
       if (!participant || participant.poll_id !== poll.id) {
         return NextResponse.json(
           { error: "Your session does not match this poll." },
@@ -43,7 +43,7 @@ export async function POST(request: Request) {
       participantId = participant.id;
     }
 
-    const result = submitPollResponse({
+    const result = await submitPollResponse({
       pollId: poll.id,
       participantId,
       answers: body.answers,

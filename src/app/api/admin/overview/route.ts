@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const pollId = searchParams.get("pollId");
-    const data = getAdminOverview(pollId);
+    const data = await getAdminOverview(pollId);
     return NextResponse.json(data);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to load admin overview";

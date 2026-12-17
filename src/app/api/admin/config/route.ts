@@ -19,11 +19,11 @@ export async function PATCH(request: Request) {
       ceremony_unlocked?: boolean;
     };
 
-    const targetId = body.pollId || getDefaultPoll()?.id;
+    const targetId = body.pollId || (await getDefaultPoll())?.id;
     if (!targetId) {
       return NextResponse.json({ error: "No project found." }, { status: 404 });
     }
-    const updated = updatePoll(targetId, {
+    const updated = await updatePoll(targetId, {
       title: body.event_title,
       description: body.event_subtitle,
       status: body.status,

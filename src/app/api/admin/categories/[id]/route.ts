@@ -23,7 +23,7 @@ export async function PATCH(
     max_selections?: number | null;
     special_instruction?: string | null;
   };
-  const updated = updateQuestion(id, body);
+  const updated = await updateQuestion(id, body);
   if (!updated) {
     return NextResponse.json({ error: "Question not found." }, { status: 404 });
   }
@@ -41,7 +41,7 @@ export async function DELETE(
   }
 
   const { id } = await context.params;
-  const deleted = deleteQuestion(id);
+  const deleted = await deleteQuestion(id);
   if (!deleted) {
     return NextResponse.json({ error: "Question not found." }, { status: 404 });
   }

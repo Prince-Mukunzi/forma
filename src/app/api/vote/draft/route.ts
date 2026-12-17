@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     if (!body.draftAnswers || typeof body.draftAnswers !== "object") {
       return NextResponse.json({ error: "Invalid draft payload" }, { status: 400 });
     }
-    saveDraftAnswers(session.sub, body.draftAnswers, body.currentQuestionIndex);
+    await saveDraftAnswers(session.sub, body.draftAnswers, body.currentQuestionIndex);
     broadcastAdminUpdate("draft_updated");
     return NextResponse.json({ ok: true });
   } catch {

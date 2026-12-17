@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     if (!Array.isArray(body.orderedIds)) {
       return NextResponse.json({ error: "Invalid orderedIds array." }, { status: 400 });
     }
-    reorderQuestions(body.orderedIds);
+    await reorderQuestions(body.orderedIds);
     broadcastAdminUpdate("questions_reordered");
     return NextResponse.json({ ok: true });
   } catch {

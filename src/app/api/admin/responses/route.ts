@@ -15,10 +15,10 @@ export async function GET(request: Request) {
   }
 
   if (participantId) {
-    const submission = getParticipantSubmission(pollId, participantId);
+    const submission = await getParticipantSubmission(pollId, participantId);
     return NextResponse.json({ submission });
   }
 
-  const submissions = listAllSubmissions(pollId);
+  const submissions = await listAllSubmissions(pollId);
   return NextResponse.json({ submissions });
 }

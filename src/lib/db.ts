@@ -1,8 +1,6 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { generateInviteCode, getDataDir, hashPasscode, verifyPasscode } from "./auth";
+import { getDbClient, type DbClient } from "./db-adapter";
+import { generateInviteCode, hashPasscode, verifyPasscode } from "./auth";
 import {
   DEFAULT_CEREMONY_CONFIG,
   type CeremonyConfig,
@@ -26,23 +24,21 @@ import {
 const SCHEMA_VERSION = 4;
 
 const globalForDb = globalThis as unknown as {
-  __ffStudioDb?: DatabaseSync;
-  __ffStudioSchemaVersion?: number;
+  __ffSchemaVersion?: number;
+  __ffSchemaPromise?: Promise<void>;
 };
 
-export function getRawDb(): DatabaseSync {
-  if (!globalForDb.__ffStudioDb) {
-    const dbPath = path.join(getDataDir(), "studio.sqlite");
-    const db = new DatabaseSync(dbPath);
-    db.exec("PRAGMA journal_mode = WAL;");
-    db.exec("PRAGMA foreign_keys = ON;");
-    globalForDb.__ffStudioDb = db;
+export async function getDb(): Promise<DbClient> {
+  const client = getDbClient();
+  if (globalForDb.__ffSchemaVersion !== SCHEMA_VERSION) {
+    if (!globalForDb.__ffSchemaPromise) {
+      globalForDb.__ffSchemaPromise = initializeSchemaAndSeed(client).then(() => {
+        globalForDb.__ffSchemaVersion = SCHEMA_VERSION;
+      });
+    }
+    await globalForDb.__ffSchemaPromise;
   }
-  if (globalForDb.__ffStudioSchemaVersion !== SCHEMA_VERSION) {
-    initializeSchemaAndSeed(globalForDb.__ffStudioDb);
-    globalForDb.__ffStudioSchemaVersion = SCHEMA_VERSION;
-  }
-  return globalForDb.__ffStudioDb;
+  return client;
 }
 
 function slugify(input: string): string {
@@ -54,8 +50,8 @@ function slugify(input: string): string {
   return base || `poll-${crypto.randomBytes(2).toString("hex")}`;
 }
 
-function initializeSchemaAndSeed(db: DatabaseSync) {
-  db.exec(`
+async function initializeSchemaAndSeed(db: DbClient) {
+  await db.execDDL(`
     CREATE TABLE IF NOT EXISTS admin_users (
       id TEXT PRIMARY KEY,
       email TEXT UNIQUE NOT NULL,
@@ -155,36 +151,46 @@ function initializeSchemaAndSeed(db: DatabaseSync) {
     );
   `);
 
-  // Safe schema migrations for existing SQLite files
-  const pCols = db.prepare("PRAGMA table_info(polls)").all() as { name: string }[];
-  const pColNames = new Set(pCols.map((c) => c.name));
-  if (!pColNames.has("ceremony_config")) {
-    db.exec("ALTER TABLE polls ADD COLUMN ceremony_config TEXT;");
-  }
-
-  const qCols = db.prepare("PRAGMA table_info(poll_questions)").all() as { name: string }[];
-  const qColNames = new Set(qCols.map((c) => c.name));
-  if (!qColNames.has("min_selections")) {
-    db.exec("ALTER TABLE poll_questions ADD COLUMN min_selections INTEGER;");
-  }
-  if (!qColNames.has("max_selections")) {
-    db.exec("ALTER TABLE poll_questions ADD COLUMN max_selections INTEGER;");
-  }
-  if (!qColNames.has("special_instruction")) {
-    db.exec("ALTER TABLE poll_questions ADD COLUMN special_instruction TEXT;");
-  }
-
-  const vsCols = db.prepare("PRAGMA table_info(voting_sessions)").all() as { name: string }[];
-  const vsColNames = new Set(vsCols.map((c) => c.name));
-  if (!vsColNames.has("current_question_index")) {
-    db.exec("ALTER TABLE voting_sessions ADD COLUMN current_question_index INTEGER NOT NULL DEFAULT 0;");
-  }
-  if (!vsColNames.has("updated_at")) {
-    db.exec("ALTER TABLE voting_sessions ADD COLUMN updated_at TEXT;");
-  }
-  const partCols = db.prepare("PRAGMA table_info(participants)").all() as { name: string }[];
-  if (!new Set(partCols.map((c) => c.name)).has("phone")) {
-    db.exec("ALTER TABLE participants ADD COLUMN phone TEXT;");
+  // Safe schema migrations for existing databases
+  if (db.isPostgres) {
+    await db.execDDL(`
+      ALTER TABLE polls ADD COLUMN IF NOT EXISTS ceremony_config TEXT;
+      ALTER TABLE poll_questions ADD COLUMN IF NOT EXISTS min_selections INTEGER;
+      ALTER TABLE poll_questions ADD COLUMN IF NOT EXISTS max_selections INTEGER;
+      ALTER TABLE poll_questions ADD COLUMN IF NOT EXISTS special_instruction TEXT;
+      ALTER TABLE voting_sessions ADD COLUMN IF NOT EXISTS current_question_index INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE voting_sessions ADD COLUMN IF NOT EXISTS updated_at TEXT;
+      ALTER TABLE participants ADD COLUMN IF NOT EXISTS phone TEXT;
+    `);
+  } else {
+    const pCols = await db.queryAll<{ name: string }>("PRAGMA table_info(polls)");
+    const pColNames = new Set(pCols.map((c) => c.name));
+    if (!pColNames.has("ceremony_config")) {
+      await db.execDDL("ALTER TABLE polls ADD COLUMN ceremony_config TEXT;");
+    }
+    const qCols = await db.queryAll<{ name: string }>("PRAGMA table_info(poll_questions)");
+    const qColNames = new Set(qCols.map((c) => c.name));
+    if (!qColNames.has("min_selections")) {
+      await db.execDDL("ALTER TABLE poll_questions ADD COLUMN min_selections INTEGER;");
+    }
+    if (!qColNames.has("max_selections")) {
+      await db.execDDL("ALTER TABLE poll_questions ADD COLUMN max_selections INTEGER;");
+    }
+    if (!qColNames.has("special_instruction")) {
+      await db.execDDL("ALTER TABLE poll_questions ADD COLUMN special_instruction TEXT;");
+    }
+    const vsCols = await db.queryAll<{ name: string }>("PRAGMA table_info(voting_sessions)");
+    const vsColNames = new Set(vsCols.map((c) => c.name));
+    if (!vsColNames.has("current_question_index")) {
+      await db.execDDL("ALTER TABLE voting_sessions ADD COLUMN current_question_index INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!vsColNames.has("updated_at")) {
+      await db.execDDL("ALTER TABLE voting_sessions ADD COLUMN updated_at TEXT;");
+    }
+    const partCols = await db.queryAll<{ name: string }>("PRAGMA table_info(participants)");
+    if (!new Set(partCols.map((c) => c.name)).has("phone")) {
+      await db.execDDL("ALTER TABLE participants ADD COLUMN phone TEXT;");
+    }
   }
 }
 
@@ -234,52 +240,47 @@ function mapPollRow(row: Record<string, unknown>): Poll {
 // Polls Queries & Mutations
 // =============================================================================
 
-export function listPolls(): Poll[] {
-  const db = getRawDb();
-  const rows = db
-    .prepare("SELECT * FROM polls ORDER BY created_at ASC")
-    .all() as Record<string, unknown>[];
+export async function listPolls(): Promise<Poll[]> {
+  const db = await getDb();
+  const rows = (await db.queryAll("SELECT * FROM polls ORDER BY created_at ASC")) as Record<string, unknown>[];
   return rows.map(mapPollRow);
 }
 
-export function getDefaultPoll(): Poll | null {
-  const polls = listPolls();
+export async function getDefaultPoll(): Promise<Poll | null> {
+  const polls = await listPolls();
   return polls[0] ?? null;
 }
 
-export function getPollByIdOrSlug(idOrSlug?: string | null): Poll | null {
-  const db = getRawDb();
-  if (!idOrSlug) return getDefaultPoll();
-  const row = db
-    .prepare("SELECT * FROM polls WHERE id = ? OR slug = ? LIMIT 1")
-    .get(idOrSlug, idOrSlug) as Record<string, unknown> | undefined;
+export async function getPollByIdOrSlug(idOrSlug?: string | null): Promise<Poll | null> {
+  const db = await getDb();
+  if (!idOrSlug) return await getDefaultPoll();
+  const row = (await db.queryOne("SELECT * FROM polls WHERE id = ? OR slug = ? LIMIT 1", [idOrSlug, idOrSlug])) as Record<string, unknown> | undefined;
   return row ? mapPollRow(row) : null;
 }
 
-export function createPoll(input: {
+export async function createPoll(input: {
   title: string;
   description?: string;
   identity_mode?: IdentityMode;
   welcome_headline?: string;
-}): Poll {
-  const db = getRawDb();
+}): Promise<Poll> {
+  const db = await getDb();
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   let slug = slugify(input.title);
-  const existing = db.prepare("SELECT id FROM polls WHERE slug = ?").get(slug);
+  const existing = (await db.queryOne("SELECT id FROM polls WHERE slug = ?", [slug]));
   if (existing) {
     slug = `${slug}-${crypto.randomBytes(2).toString("hex")}`;
   }
 
-  db.prepare(
+  (await db.execute(
     `INSERT INTO polls (
       id, slug, title, description, welcome_headline,
       completion_headline, completion_message, status,
       identity_mode, ceremony_unlocked, allow_multiple_anonymous, show_live_results,
       created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, 0, ?, 0, ?, ?)`
-  ).run(
-    id,
+  , [id,
     slug,
     input.title.trim(),
     input.description?.trim() || "Share your responses below.",
@@ -289,13 +290,12 @@ export function createPoll(input: {
     input.identity_mode || "identified_pin",
     input.identity_mode === "full_anonymous" ? 1 : 0,
     now,
-    now
-  );
+    now]));
 
-  return getPollByIdOrSlug(id)!;
+  return (await getPollByIdOrSlug(id))!;
 }
 
-export function updatePoll(
+export async function updatePoll(
   pollId: string,
   updates: Partial<{
     title: string;
@@ -310,9 +310,9 @@ export function updatePoll(
     show_live_results: boolean;
     ceremony_config: Partial<CeremonyConfig>;
   }>
-): Poll | null {
-  const db = getRawDb();
-  const current = getPollByIdOrSlug(pollId);
+): Promise<Poll | null> {
+  const db = await getDb();
+  const current = await getPollByIdOrSlug(pollId);
   if (!current) return null;
   const now = new Date().toISOString();
   const mergedConfig: CeremonyConfig = updates.ceremony_config
@@ -326,7 +326,7 @@ export function updatePoll(
       }
     : current.ceremony_config ?? DEFAULT_CEREMONY_CONFIG;
 
-  db.prepare(
+  (await db.execute(
     `UPDATE polls SET
       title = ?, description = ?, welcome_headline = ?,
       completion_headline = ?, completion_message = ?,
@@ -334,8 +334,7 @@ export function updatePoll(
       ceremony_unlocked = ?, allow_multiple_anonymous = ?, show_live_results = ?,
       ceremony_config = ?, updated_at = ?
      WHERE id = ?`
-  ).run(
-    updates.title ?? current.title,
+  , [updates.title ?? current.title,
     updates.description ?? current.description,
     updates.welcome_headline ?? current.welcome_headline,
     updates.completion_headline ?? current.completion_headline,
@@ -365,17 +364,16 @@ export function updatePoll(
       : 0,
     JSON.stringify(mergedConfig),
     now,
-    current.id
-  );
+    current.id]));
 
-  return getPollByIdOrSlug(current.id);
+  return await getPollByIdOrSlug(current.id);
 }
 
-export function deletePoll(pollId: string): boolean {
-  const db = getRawDb();
-  const count = db.prepare("SELECT COUNT(*) as cnt FROM polls").get() as { cnt: number };
+export async function deletePoll(pollId: string): Promise<boolean> {
+  const db = await getDb();
+  const count = (await db.queryOne("SELECT COUNT(*) as cnt FROM polls")) as { cnt: number };
   if (count.cnt <= 1) return false;
-  const res = db.prepare("DELETE FROM polls WHERE id = ?").run(pollId);
+  const res = (await db.execute("DELETE FROM polls WHERE id = ?", [pollId]));
   return res.changes > 0;
 }
 
@@ -383,64 +381,64 @@ export function deletePoll(pollId: string): boolean {
 // Participants & Auth
 // =============================================================================
 
-export function listParticipantsPublic(pollId: string): ParticipantPublic[] {
-  const db = getRawDb();
-  return db
-    .prepare(
-      "SELECT id, name, voting_status FROM participants WHERE poll_id = ? ORDER BY name ASC"
-    )
-    .all(pollId) as unknown as ParticipantPublic[];
+export async function listParticipantsPublic(pollId: string): Promise<ParticipantPublic[]> {
+  const db = await getDb();
+  return (await db.queryAll(
+    "SELECT id, name, voting_status FROM participants WHERE poll_id = ? ORDER BY name ASC",
+    [pollId]
+  )) as unknown as ParticipantPublic[];
 }
 
-export function getParticipantByInviteCode(
+export async function getParticipantByInviteCode(
   code: string
-): { id: string; poll_id: string; name: string; voting_status: string } | null {
-  const db = getRawDb();
-  const row = db
-    .prepare(
-      "SELECT id, poll_id, name, voting_status FROM participants WHERE UPPER(invite_code) = UPPER(?)"
-    )
-    .get(code.trim()) as
+): Promise<{ id: string; poll_id: string; name: string; voting_status: string } | null> {
+  const db = await getDb();
+  const row = (await db.queryOne(
+    "SELECT id, poll_id, name, voting_status FROM participants WHERE UPPER(invite_code) = UPPER(?)",
+    [code.trim()]
+  )) as
     | { id: string; poll_id: string; name: string; voting_status: string }
-    | undefined;
+    | null;
   return row ?? null;
 }
 
-export function getParticipantAuthRecord(participantId: string) {
-  const db = getRawDb();
-  return db
-    .prepare("SELECT id, poll_id, name, passcode_hash, voting_status FROM participants WHERE id = ?")
-    .get(participantId) as
+export async function getParticipantAuthRecord(participantId: string) {
+  const db = await getDb();
+  return (await db.queryOne(
+    "SELECT id, poll_id, name, passcode_hash, voting_status FROM participants WHERE id = ?",
+    [participantId]
+  )) as
     | { id: string; poll_id: string; name: string; passcode_hash: string; voting_status: string }
-    | undefined;
+    | null;
 }
 
-export function getParticipantPublicById(participantId: string): (ParticipantPublic & { poll_id: string }) | null {
-  const db = getRawDb();
-  const row = db
-    .prepare("SELECT id, poll_id, name, voting_status FROM participants WHERE id = ?")
-    .get(participantId) as (ParticipantPublic & { poll_id: string }) | undefined;
+export async function getParticipantPublicById(
+  participantId: string
+): Promise<(ParticipantPublic & { poll_id: string }) | null> {
+  const db = await getDb();
+  const row = (await db.queryOne(
+    "SELECT id, poll_id, name, voting_status FROM participants WHERE id = ?",
+    [participantId]
+  )) as (ParticipantPublic & { poll_id: string }) | null;
   return row ?? null;
 }
 
-export function startOrResumeVotingSession(
+export async function startOrResumeVotingSession(
   pollId: string,
   participantId: string
-): Record<string, SubmissionAnswerInput> {
-  const db = getRawDb();
+): Promise<Record<string, SubmissionAnswerInput>> {
+  const db = await getDb();
   const now = new Date().toISOString();
   const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 12).toISOString();
 
-  db.prepare(
+  (await db.execute(
     `UPDATE participants
      SET voting_status = CASE WHEN voting_status = 'not_started' THEN 'in_progress' ELSE voting_status END,
          started_at = COALESCE(started_at, ?)
      WHERE id = ? AND voting_status <> 'completed'`
-  ).run(now, participantId);
+  , [now, participantId]));
 
-  const existing = db
-    .prepare("SELECT draft_answers FROM voting_sessions WHERE participant_id = ?")
-    .get(participantId) as { draft_answers: string } | undefined;
+  const existing = (await db.queryOne("SELECT draft_answers FROM voting_sessions WHERE participant_id = ?", [participantId])) as { draft_answers: string } | undefined;
 
   if (existing) {
     try {
@@ -450,41 +448,39 @@ export function startOrResumeVotingSession(
     }
   }
 
-  db.prepare(
+  (await db.execute(
     `INSERT INTO voting_sessions (id, poll_id, participant_id, draft_answers, current_question_index, updated_at, expires_at, created_at)
      VALUES (?, ?, ?, '{}', 0, ?, ?, ?)`
-  ).run(crypto.randomUUID(), pollId, participantId, now, expiresAt, now);
+  , [crypto.randomUUID(), pollId, participantId, now, expiresAt, now]));
 
   return {};
 }
 
-export function getVotingSessionProgress(participantId: string): {
-  currentQuestionIndex: number;
-} {
-  const db = getRawDb();
-  const row = db
-    .prepare("SELECT current_question_index FROM voting_sessions WHERE participant_id = ?")
-    .get(participantId) as { current_question_index: number } | undefined;
+export async function getVotingSessionProgress(
+  participantId: string
+): Promise<{ currentQuestionIndex: number }> {
+  const db = await getDb();
+  const row = (await db.queryOne("SELECT current_question_index FROM voting_sessions WHERE participant_id = ?", [participantId])) as { current_question_index: number } | undefined;
   return { currentQuestionIndex: row?.current_question_index ?? 0 };
 }
 
-export function saveDraftAnswers(
+export async function saveDraftAnswers(
   participantId: string,
   draft: Record<string, SubmissionAnswerInput>,
   currentQuestionIndex?: number
 ) {
-  const db = getRawDb();
-  const participant = getParticipantPublicById(participantId);
+  const db = await getDb();
+  const participant = await getParticipantPublicById(participantId);
   if (!participant || participant.voting_status === "completed") return;
   const now = new Date().toISOString();
   if (typeof currentQuestionIndex === "number" && Number.isFinite(currentQuestionIndex)) {
-    db.prepare(
+    (await db.execute(
       "UPDATE voting_sessions SET draft_answers = ?, current_question_index = ?, updated_at = ? WHERE participant_id = ?"
-    ).run(JSON.stringify(draft), Math.max(0, Math.floor(currentQuestionIndex)), now, participantId);
+    , [JSON.stringify(draft), Math.max(0, Math.floor(currentQuestionIndex)), now, participantId]));
   } else {
-    db.prepare(
+    (await db.execute(
       "UPDATE voting_sessions SET draft_answers = ?, updated_at = ? WHERE participant_id = ?"
-    ).run(JSON.stringify(draft), now, participantId);
+    , [JSON.stringify(draft), now, participantId]));
   }
 }
 
@@ -492,27 +488,23 @@ export function saveDraftAnswers(
 // Questions & Options
 // =============================================================================
 
-export function listQuestionsWithOptions(pollId: string): PollQuestion[] {
-  const db = getRawDb();
-  const questions = db
-    .prepare(
+export async function listQuestionsWithOptions(pollId: string): Promise<PollQuestion[]> {
+  const db = await getDb();
+  const questions = (await db.queryAll(
       `SELECT id, poll_id, title, description, question_type, required,
               min_selections, max_selections, special_instruction, theme_accent, sort_order
        FROM poll_questions WHERE poll_id = ? ORDER BY sort_order ASC, created_at ASC`
-    )
-    .all(pollId) as unknown as (Omit<PollQuestion, "options" | "required"> & {
+    , [pollId])) as unknown as (Omit<PollQuestion, "options" | "required"> & {
     required: number;
   })[];
 
-  const options = db
-    .prepare(
+  const options = (await db.queryAll(
       `SELECT o.id, o.question_id, o.label, o.description, o.avatar_url, o.sort_order
        FROM question_options o
        JOIN poll_questions q ON q.id = o.question_id
        WHERE q.poll_id = ?
        ORDER BY o.sort_order ASC, o.created_at ASC`
-    )
-    .all(pollId) as unknown as QuestionOption[];
+    , [pollId])) as unknown as QuestionOption[];
 
   const byQ = new Map<string, QuestionOption[]>();
   for (const opt of options) {
@@ -541,19 +533,20 @@ export class SubmissionError extends Error {
   }
 }
 
-export function submitPollResponse(params: {
+export async function submitPollResponse(params: {
   pollId: string;
   participantId: string | null;
   answers: SubmissionAnswerInput[];
-}): { submittedAt: string; submissionId: string } {
-  const db = getRawDb();
+}): Promise<{ submittedAt: string; submissionId: string }> {
+  const db = await getDb();
   const now = new Date().toISOString();
+  const questions = await listQuestionsWithOptions(params.pollId);
 
-  db.exec("BEGIN IMMEDIATE;");
-  try {
-    const pollRow = db
-      .prepare("SELECT * FROM polls WHERE id = ?")
-      .get(params.pollId) as Record<string, unknown> | undefined;
+  return db.transaction(async (tx) => {
+    const pollRow = await tx.queryOne<Record<string, unknown>>(
+      "SELECT * FROM polls WHERE id = ?",
+      [params.pollId]
+    );
     if (!pollRow) {
       throw new SubmissionError("POLL_CLOSED", "Poll not found.");
     }
@@ -566,14 +559,13 @@ export function submitPollResponse(params: {
       if (!params.participantId) {
         throw new SubmissionError("INVALID_ANSWER", "Participant verification required.");
       }
-      const updateRes = db
-        .prepare(
-          `UPDATE participants
-           SET voting_status = 'completed',
-               completed_at = ?
-           WHERE id = ? AND poll_id = ? AND voting_status <> 'completed'`
-        )
-        .run(now, params.participantId, poll.id);
+      const updateRes = await tx.execute(
+        `UPDATE participants
+         SET voting_status = 'completed',
+             completed_at = ?
+         WHERE id = ? AND poll_id = ? AND voting_status <> 'completed'`,
+        [now, params.participantId, poll.id]
+      );
 
       if (updateRes.changes !== 1) {
         throw new SubmissionError(
@@ -583,7 +575,6 @@ export function submitPollResponse(params: {
       }
     }
 
-    const questions = listQuestionsWithOptions(poll.id);
     if (questions.length === 0) {
       throw new SubmissionError("INCOMPLETE", "This poll has no questions yet.");
     }
@@ -606,19 +597,17 @@ export function submitPollResponse(params: {
       }
     }
 
-    // Store participant_id ONLY when identity_mode === 'identified_pin'
     const storedParticipantId =
       poll.identity_mode === "identified_pin" ? params.participantId : null;
 
     const submissionId = crypto.randomUUID();
-    db.prepare(
-      "INSERT INTO poll_submissions (id, poll_id, participant_id, submitted_at) VALUES (?, ?, ?, ?)"
-    ).run(submissionId, poll.id, storedParticipantId, now);
-
-    const insertAns = db.prepare(
-      `INSERT INTO submission_answers (id, submission_id, question_id, option_id, option_ids_json, text_value, rating_value)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    await tx.execute(
+      "INSERT INTO poll_submissions (id, poll_id, participant_id, submitted_at) VALUES (?, ?, ?, ?)",
+      [submissionId, poll.id, storedParticipantId, now]
     );
+
+    const insertAnsSql = `INSERT INTO submission_answers (id, submission_id, question_id, option_id, option_ids_json, text_value, rating_value)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`;
 
     for (const q of questions) {
       const ans = answerMap.get(q.id);
@@ -627,48 +616,76 @@ export function submitPollResponse(params: {
       if (q.question_type === "single_choice") {
         const valid = q.options.some((o) => o.id === ans.option_id);
         if (!valid) throw new SubmissionError("INVALID_ANSWER", "Invalid option selected.");
-        insertAns.run(crypto.randomUUID(), submissionId, q.id, ans.option_id, null, null, null);
+        await tx.execute(insertAnsSql, [
+          crypto.randomUUID(),
+          submissionId,
+          q.id,
+          ans.option_id,
+          null,
+          null,
+          null,
+        ]);
       } else if (q.question_type === "multiple_choice") {
         const validSet = new Set(q.options.map((o) => o.id));
         const chosen = (ans.option_ids ?? []).filter((id) => validSet.has(id));
         if (chosen.length === 0) continue;
-        insertAns.run(
+        await tx.execute(insertAnsSql, [
           crypto.randomUUID(),
           submissionId,
           q.id,
           null,
           JSON.stringify(chosen),
           null,
-          null
-        );
+          null,
+        ]);
       } else if (q.question_type === "rating") {
         const r = Number(ans.rating_value);
         if (!Number.isFinite(r) || r < 1 || r > 5) {
           throw new SubmissionError("INVALID_ANSWER", "Rating must be between 1 and 5.");
         }
-        insertAns.run(crypto.randomUUID(), submissionId, q.id, null, null, null, Math.round(r));
+        await tx.execute(insertAnsSql, [
+          crypto.randomUUID(),
+          submissionId,
+          q.id,
+          null,
+          null,
+          null,
+          Math.round(r),
+        ]);
       } else if (q.question_type === "yes_no") {
         const val = ans.text_value === "Yes" ? "Yes" : "No";
-        insertAns.run(crypto.randomUUID(), submissionId, q.id, null, null, val, null);
+        await tx.execute(insertAnsSql, [
+          crypto.randomUUID(),
+          submissionId,
+          q.id,
+          null,
+          null,
+          val,
+          null,
+        ]);
       } else {
         const txt = (ans.text_value ?? "").trim();
         if (!txt) continue;
-        insertAns.run(crypto.randomUUID(), submissionId, q.id, null, null, txt, null);
+        await tx.execute(insertAnsSql, [
+          crypto.randomUUID(),
+          submissionId,
+          q.id,
+          null,
+          null,
+          txt,
+          null,
+        ]);
       }
     }
 
     if (params.participantId) {
-      db.prepare("DELETE FROM voting_sessions WHERE participant_id = ?").run(
-        params.participantId
-      );
+      await tx.execute("DELETE FROM voting_sessions WHERE participant_id = ?", [
+        params.participantId,
+      ]);
     }
 
-    db.exec("COMMIT;");
     return { submittedAt: now, submissionId };
-  } catch (err) {
-    db.exec("ROLLBACK;");
-    throw err;
-  }
+  });
 }
 
 function hasValidAnswer(q: PollQuestion, ans?: SubmissionAnswerInput): boolean {
@@ -696,9 +713,11 @@ function hasValidAnswer(q: PollQuestion, ans?: SubmissionAnswerInput): boolean {
 // Admin Operations
 // =============================================================================
 
-export function verifyAdminPasscode(passcode: string): { id: string; name: string; email: string } | null {
-  const db = getRawDb();
-  const admins = db.prepare("SELECT id, name, email, passcode_hash FROM admin_users").all() as {
+export async function verifyAdminPasscode(
+  passcode: string
+): Promise<{ id: string; name: string; email: string } | null> {
+  const db = await getDb();
+  const admins = (await db.queryAll("SELECT id, name, email, passcode_hash FROM admin_users")) as {
     id: string;
     name: string;
     email: string;
@@ -713,25 +732,23 @@ export function verifyAdminPasscode(passcode: string): { id: string; name: strin
   return null;
 }
 
-export function listParticipantsAdmin(pollId: string): ParticipantAdmin[] {
-  const db = getRawDb();
-  return db
-    .prepare(
+export async function listParticipantsAdmin(pollId: string): Promise<ParticipantAdmin[]> {
+  const db = await getDb();
+  return (await db.queryAll(
       `SELECT id, poll_id, name, email, phone, invite_code, pin_display, voting_status, started_at, completed_at, created_at
        FROM participants WHERE poll_id = ? ORDER BY name ASC`
-    )
-    .all(pollId) as unknown as ParticipantAdmin[];
+    , [pollId])) as unknown as ParticipantAdmin[];
 }
 
-export function createParticipant(input: {
+export async function createParticipant(input: {
   poll_id?: string;
   name: string;
   email?: string | null;
   phone?: string | null;
   pin?: string;
-}): ParticipantAdmin {
-  const db = getRawDb();
-  const pollId = input.poll_id || getDefaultPoll()?.id;
+}): Promise<ParticipantAdmin> {
+  const db = await getDb();
+  const pollId = input.poll_id || (await getDefaultPoll())?.id;
   if (!pollId) throw new Error("No project found.");
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -741,11 +758,10 @@ export function createParticipant(input: {
       : String(crypto.randomInt(1000, 9999));
   const inviteCode = generateInviteCode();
 
-  db.prepare(
+  (await db.execute(
     `INSERT INTO participants (id, poll_id, name, email, phone, passcode_hash, pin_display, invite_code, voting_status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'not_started', ?)`
-  ).run(
-    id,
+  , [id,
     pollId,
     input.name.trim(),
     input.email?.trim() || null,
@@ -753,23 +769,20 @@ export function createParticipant(input: {
     hashPasscode(pin),
     pin,
     inviteCode,
-    now
-  );
+    now]));
 
-  return db
-    .prepare(
+  return (await db.queryOne(
       `SELECT id, poll_id, name, email, phone, invite_code, pin_display, voting_status, started_at, completed_at, created_at
        FROM participants WHERE id = ?`
-    )
-    .get(id) as unknown as ParticipantAdmin;
+    , [id])) as unknown as ParticipantAdmin;
 }
 
-export function updateParticipant(
+export async function updateParticipant(
   id: string,
   updates: { name?: string; email?: string | null; phone?: string | null; regenerate_pin?: boolean }
-): ParticipantAdmin | null {
-  const db = getRawDb();
-  const existing = db.prepare("SELECT * FROM participants WHERE id = ?").get(id) as
+): Promise<ParticipantAdmin | null> {
+  const db = await getDb();
+  const existing = (await db.queryOne("SELECT * FROM participants WHERE id = ?", [id])) as
     | (ParticipantAdmin & { passcode_hash: string })
     | undefined;
   if (!existing) return null;
@@ -781,32 +794,28 @@ export function updateParticipant(
     passcodeHash = hashPasscode(pinDisplay);
   }
 
-  db.prepare(
+  (await db.execute(
     `UPDATE participants SET name = ?, email = ?, phone = ?, pin_display = ?, passcode_hash = ? WHERE id = ?`
-  ).run(
-    updates.name !== undefined ? updates.name.trim() : existing.name,
+  , [updates.name !== undefined ? updates.name.trim() : existing.name,
     updates.email !== undefined ? updates.email?.trim() || null : existing.email,
     updates.phone !== undefined ? updates.phone?.trim() || null : existing.phone ?? null,
     pinDisplay,
     passcodeHash,
-    id
-  );
+    id]));
 
-  return db
-    .prepare(
+  return (await db.queryOne(
       `SELECT id, poll_id, name, email, phone, invite_code, pin_display, voting_status, started_at, completed_at, created_at
        FROM participants WHERE id = ?`
-    )
-    .get(id) as unknown as ParticipantAdmin;
+    , [id])) as unknown as ParticipantAdmin;
 }
 
-export function deleteParticipant(id: string): boolean {
-  const db = getRawDb();
-  const res = db.prepare("DELETE FROM participants WHERE id = ?").run(id);
+export async function deleteParticipant(id: string): Promise<boolean> {
+  const db = await getDb();
+  const res = (await db.execute("DELETE FROM participants WHERE id = ?", [id]));
   return res.changes > 0;
 }
 
-export function createQuestion(input: {
+export async function createQuestion(input: {
   poll_id: string;
   title: string;
   description?: string;
@@ -816,22 +825,19 @@ export function createQuestion(input: {
   max_selections?: number | null;
   special_instruction?: string | null;
   theme_accent?: string;
-}): PollQuestion {
-  const db = getRawDb();
+}): Promise<PollQuestion> {
+  const db = await getDb();
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const maxOrder = db
-    .prepare("SELECT COALESCE(MAX(sort_order), -1) as m FROM poll_questions WHERE poll_id = ?")
-    .get(input.poll_id) as { m: number };
+  const maxOrder = (await db.queryOne("SELECT COALESCE(MAX(sort_order), -1) as m FROM poll_questions WHERE poll_id = ?", [input.poll_id])) as { m: number };
   const sortOrder = maxOrder.m + 1;
 
-  db.prepare(
+  (await db.execute(
     `INSERT INTO poll_questions (
       id, poll_id, title, description, question_type, required,
       min_selections, max_selections, special_instruction, theme_accent, sort_order, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
+  , [id,
     input.poll_id,
     input.title.trim(),
     input.description?.trim() ?? "",
@@ -842,8 +848,7 @@ export function createQuestion(input: {
     input.special_instruction?.trim() || null,
     input.theme_accent || "gold",
     sortOrder,
-    now
-  );
+    now]));
 
   return {
     id,
@@ -861,51 +866,46 @@ export function createQuestion(input: {
   };
 }
 
-export function reorderQuestions(orderedIds: string[]) {
-  const db = getRawDb();
-  const stmt = db.prepare("UPDATE poll_questions SET sort_order = ? WHERE id = ?");
-  db.exec("BEGIN IMMEDIATE;");
-  try {
-    orderedIds.forEach((id, idx) => stmt.run(idx, id));
-    db.exec("COMMIT;");
-  } catch (err) {
-    db.exec("ROLLBACK;");
-    throw err;
-  }
+export async function reorderQuestions(orderedIds: string[]) {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    for (let idx = 0; idx < orderedIds.length; idx++) {
+      await tx.execute("UPDATE poll_questions SET sort_order = ? WHERE id = ?", [
+        idx,
+        orderedIds[idx],
+      ]);
+    }
+  });
 }
 
-export function deleteQuestion(id: string): boolean {
-  const db = getRawDb();
-  const res = db.prepare("DELETE FROM poll_questions WHERE id = ?").run(id);
+export async function deleteQuestion(id: string): Promise<boolean> {
+  const db = await getDb();
+  const res = (await db.execute("DELETE FROM poll_questions WHERE id = ?", [id]));
   return res.changes > 0;
 }
 
-export function addQuestionOption(input: {
+export async function addQuestionOption(input: {
   question_id: string;
   label: string;
   description?: string | null;
   avatar_url?: string | null;
-}): QuestionOption {
-  const db = getRawDb();
+}): Promise<QuestionOption> {
+  const db = await getDb();
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const maxOrder = db
-    .prepare("SELECT COALESCE(MAX(sort_order), -1) as m FROM question_options WHERE question_id = ?")
-    .get(input.question_id) as { m: number };
+  const maxOrder = (await db.queryOne("SELECT COALESCE(MAX(sort_order), -1) as m FROM question_options WHERE question_id = ?", [input.question_id])) as { m: number };
   const sortOrder = maxOrder.m + 1;
 
-  db.prepare(
+  (await db.execute(
     `INSERT INTO question_options (id, question_id, label, description, avatar_url, sort_order, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
+  , [id,
     input.question_id,
     input.label.trim(),
     input.description?.trim() || null,
     input.avatar_url?.trim() || null,
     sortOrder,
-    now
-  );
+    now]));
 
   return {
     id,
@@ -917,16 +917,16 @@ export function addQuestionOption(input: {
   };
 }
 
-export function deleteQuestionOption(id: string): boolean {
-  const db = getRawDb();
-  const res = db.prepare("DELETE FROM question_options WHERE id = ?").run(id);
+export async function deleteQuestionOption(id: string): Promise<boolean> {
+  const db = await getDb();
+  const res = (await db.execute("DELETE FROM question_options WHERE id = ?", [id]));
   return res.changes > 0;
 }
 
-export function getAdminOverview(pollId?: string | null) {
-  const db = getRawDb();
-  const polls = listPolls();
-  const poll = getPollByIdOrSlug(pollId) ?? polls[0] ?? null;
+export async function getAdminOverview(pollId?: string | null) {
+  const db = await getDb();
+  const polls = await listPolls();
+  const poll = await getPollByIdOrSlug(pollId) ?? polls[0] ?? null;
 
   if (!poll) {
     return {
@@ -939,16 +939,14 @@ export function getAdminOverview(pollId?: string | null) {
     };
   }
 
-  const participants = listParticipantsAdmin(poll.id);
-  const questions = listQuestionsWithOptions(poll.id);
+  const participants = await listParticipantsAdmin(poll.id);
+  const questions = await listQuestionsWithOptions(poll.id);
 
   const total = participants.length;
   const completed = participants.filter((p) => p.voting_status === "completed").length;
   const inProgress = participants.filter((p) => p.voting_status === "in_progress").length;
   const notStarted = participants.filter((p) => p.voting_status === "not_started").length;
-  const subRow = db
-    .prepare("SELECT COUNT(*) as cnt FROM poll_submissions WHERE poll_id = ?")
-    .get(poll.id) as { cnt: number };
+  const subRow = (await db.queryOne("SELECT COUNT(*) as cnt FROM poll_submissions WHERE poll_id = ?", [poll.id])) as { cnt: number };
 
   return {
     polls,
@@ -978,20 +976,18 @@ export function getAdminOverview(pollId?: string | null) {
 // Individual Responses Inspector (Available for identified_pin & anonymous rows)
 // =============================================================================
 
-export function getParticipantSubmission(
+export async function getParticipantSubmission(
   pollId: string,
   participantId: string
-): SubmissionRecord | null {
-  const db = getRawDb();
-  const sub = db
-    .prepare(
+): Promise<SubmissionRecord | null> {
+  const db = await getDb();
+  const sub = (await db.queryOne(
       `SELECT s.id, s.poll_id, s.participant_id, s.submitted_at, p.name as participant_name
        FROM poll_submissions s
        LEFT JOIN participants p ON p.id = s.participant_id
        WHERE s.poll_id = ? AND s.participant_id = ?
        ORDER BY s.submitted_at DESC LIMIT 1`
-    )
-    .get(pollId, participantId) as
+    , [pollId, participantId])) as
     | {
         id: string;
         poll_id: string;
@@ -1001,10 +997,9 @@ export function getParticipantSubmission(
       }
     | undefined;
 
-  if (sub) return hydrateSubmissionRecord(sub);
+  if (sub) return await hydrateSubmissionRecord(sub);
 
-  const session = db
-    .prepare(
+  const session = (await db.queryOne(
       `SELECT vs.id, vs.poll_id, vs.participant_id, vs.draft_answers,
               COALESCE(vs.updated_at, vs.created_at) as submitted_at,
               p.name as participant_name
@@ -1012,8 +1007,7 @@ export function getParticipantSubmission(
        JOIN participants p ON p.id = vs.participant_id
        WHERE vs.poll_id = ? AND vs.participant_id = ? AND p.voting_status = 'in_progress'
        LIMIT 1`
-    )
-    .get(pollId, participantId) as
+    , [pollId, participantId])) as
     | {
         id: string;
         poll_id: string;
@@ -1025,20 +1019,18 @@ export function getParticipantSubmission(
     | undefined;
 
   if (!session) return null;
-  return hydrateDraftSessionRecord(session);
+  return await hydrateDraftSessionRecord(session);
 }
 
-export function listAllSubmissions(pollId: string): SubmissionRecord[] {
-  const db = getRawDb();
-  const subs = db
-    .prepare(
+export async function listAllSubmissions(pollId: string): Promise<SubmissionRecord[]> {
+  const db = await getDb();
+  const subs = (await db.queryAll(
       `SELECT s.id, s.poll_id, s.participant_id, s.submitted_at, p.name as participant_name
        FROM poll_submissions s
        LEFT JOIN participants p ON p.id = s.participant_id
        WHERE s.poll_id = ?
        ORDER BY s.submitted_at DESC`
-    )
-    .all(pollId) as {
+    , [pollId])) as {
     id: string;
     poll_id: string;
     participant_id: string | null;
@@ -1046,12 +1038,11 @@ export function listAllSubmissions(pollId: string): SubmissionRecord[] {
     participant_name: string | null;
   }[];
 
-  const completed = subs.map(hydrateSubmissionRecord);
+  const completed = await Promise.all(subs.map(hydrateSubmissionRecord));
 
-  const poll = getPollByIdOrSlug(pollId);
+  const poll = await getPollByIdOrSlug(pollId);
   if (poll?.identity_mode === "identified_pin") {
-    const drafts = db
-      .prepare(
+    const drafts = (await db.queryAll(
         `SELECT vs.id, vs.poll_id, vs.participant_id, vs.draft_answers,
                 COALESCE(vs.updated_at, vs.created_at) as submitted_at,
                 p.name as participant_name
@@ -1059,8 +1050,7 @@ export function listAllSubmissions(pollId: string): SubmissionRecord[] {
          JOIN participants p ON p.id = vs.participant_id
          WHERE vs.poll_id = ? AND p.voting_status = 'in_progress'
          ORDER BY COALESCE(vs.updated_at, vs.created_at) DESC`
-      )
-      .all(pollId) as {
+      , [pollId])) as {
       id: string;
       poll_id: string;
       participant_id: string;
@@ -1068,13 +1058,14 @@ export function listAllSubmissions(pollId: string): SubmissionRecord[] {
       submitted_at: string;
       participant_name: string;
     }[];
-    return [...drafts.map(hydrateDraftSessionRecord), ...completed];
+    const hydratedDrafts = await Promise.all(drafts.map(hydrateDraftSessionRecord));
+    return [...hydratedDrafts, ...completed];
   }
 
   return completed;
 }
 
-function hydrateAnswersFromMap(
+async function hydrateAnswersFromMap(
   pollId: string,
   byQ: Map<
     string,
@@ -1086,8 +1077,8 @@ function hydrateAnswersFromMap(
       rating_value: number | null;
     }
   >
-): IndividualAnswerDetail[] {
-  const questions = listQuestionsWithOptions(pollId);
+): Promise<IndividualAnswerDetail[]> {
+  const questions = await listQuestionsWithOptions(pollId);
 
   return questions.map((q) => {
     const a = byQ.get(q.id);
@@ -1129,14 +1120,14 @@ function hydrateAnswersFromMap(
   });
 }
 
-function hydrateDraftSessionRecord(session: {
+async function hydrateDraftSessionRecord(session: {
   id: string;
   poll_id: string;
   participant_id: string;
   draft_answers: string;
   submitted_at: string;
   participant_name: string;
-}): SubmissionRecord {
+}): Promise<SubmissionRecord> {
   let parsed: Record<string, SubmissionAnswerInput> = {};
   try {
     parsed = JSON.parse(session.draft_answers) as Record<string, SubmissionAnswerInput>;
@@ -1173,21 +1164,19 @@ function hydrateDraftSessionRecord(session: {
     participant_name: session.participant_name,
     submitted_at: session.submitted_at,
     status: "in_progress",
-    answers: hydrateAnswersFromMap(session.poll_id, byQ),
+    answers: await hydrateAnswersFromMap(session.poll_id, byQ),
   };
 }
 
-function hydrateSubmissionRecord(sub: {
+async function hydrateSubmissionRecord(sub: {
   id: string;
   poll_id: string;
   participant_id: string | null;
   submitted_at: string;
   participant_name: string | null;
-}): SubmissionRecord {
-  const db = getRawDb();
-  const rawAnswers = db
-    .prepare("SELECT * FROM submission_answers WHERE submission_id = ?")
-    .all(sub.id) as {
+}): Promise<SubmissionRecord> {
+  const db = await getDb();
+  const rawAnswers = (await db.queryAll("SELECT * FROM submission_answers WHERE submission_id = ?", [sub.id])) as {
     question_id: string;
     option_id: string | null;
     option_ids_json: string | null;
@@ -1225,7 +1214,7 @@ function hydrateSubmissionRecord(sub: {
     participant_name: sub.participant_name,
     submitted_at: sub.submitted_at,
     status: "completed",
-    answers: hydrateAnswersFromMap(sub.poll_id, byQ),
+    answers: await hydrateAnswersFromMap(sub.poll_id, byQ),
   };
 }
 
@@ -1233,30 +1222,28 @@ function hydrateSubmissionRecord(sub: {
 // Results & Analytics
 // =============================================================================
 
-export function calculatePollResults(
+export async function calculatePollResults(
   pollId: string,
   allowWhileOpen = false
-): ResultsPayload {
-  const db = getRawDb();
-  const poll = getPollByIdOrSlug(pollId);
+): Promise<ResultsPayload> {
+  const db = await getDb();
+  const poll = await getPollByIdOrSlug(pollId);
   if (!poll) throw new Error("POLL_NOT_FOUND");
   if (poll.status !== "closed" && !allowWhileOpen) {
     throw new Error("RESULTS_LOCKED");
   }
 
-  const { overview } = getAdminOverview(poll.id);
-  const questions = listQuestionsWithOptions(poll.id);
+  const { overview } = await getAdminOverview(poll.id);
+  const questions = await listQuestionsWithOptions(poll.id);
 
-  const answers = db
-    .prepare(
+  const answers = (await db.queryAll(
       `SELECT sa.*, ps.submitted_at, p.name as respondent_name
        FROM submission_answers sa
        JOIN poll_submissions ps ON ps.id = sa.submission_id
        LEFT JOIN participants p ON p.id = ps.participant_id
        WHERE ps.poll_id = ?
        ORDER BY ps.submitted_at DESC`
-    )
-    .all(poll.id) as {
+    , [poll.id])) as {
     submission_id: string;
     question_id: string;
     option_id: string | null;
@@ -1535,15 +1522,15 @@ export function calculatePollResults(
 // Compatibility Wrappers for AI Agent
 // =============================================================================
 
-export function updateVotingConfig(updates: {
+export async function updateVotingConfig(updates: {
   event_title?: string;
   event_subtitle?: string;
   status?: PollStatus;
   ceremony_unlocked?: boolean;
 }) {
-  const defaultPoll = getDefaultPoll();
+  const defaultPoll = await getDefaultPoll();
   if (!defaultPoll) return null;
-  return updatePoll(defaultPoll.id, {
+  return await updatePoll(defaultPoll.id, {
     title: updates.event_title,
     description: updates.event_subtitle,
     status: updates.status,
@@ -1551,10 +1538,11 @@ export function updateVotingConfig(updates: {
   });
 }
 
-export function listCategoriesWithNominees() {
-  const defaultPoll = getDefaultPoll();
+export async function listCategoriesWithNominees() {
+  const defaultPoll = await getDefaultPoll();
   if (!defaultPoll) return [];
-  return listQuestionsWithOptions(defaultPoll.id).map((q) => ({
+  const qs = await listQuestionsWithOptions(defaultPoll.id);
+  return qs.map((q) => ({
     ...q,
     nominees: q.options.map((o) => ({
       id: o.id,
@@ -1567,14 +1555,14 @@ export function listCategoriesWithNominees() {
   }));
 }
 
-export function createCategory(input: {
+export async function createCategory(input: {
   title: string;
   description: string;
   theme_accent?: string;
 }) {
-  const defaultPoll = getDefaultPoll();
+  const defaultPoll = await getDefaultPoll();
   if (!defaultPoll) throw new Error("No project found.");
-  const q = createQuestion({
+  const q = await createQuestion({
     poll_id: defaultPoll.id,
     title: input.title,
     description: input.description,
@@ -1584,36 +1572,34 @@ export function createCategory(input: {
   return { ...q, nominees: [] };
 }
 
-export function updateCategory(
+export async function updateCategory(
   id: string,
   updates: { title?: string; description?: string; theme_accent?: string }
 ) {
-  const db = getRawDb();
-  const existing = db.prepare("SELECT * FROM poll_questions WHERE id = ?").get(id) as
+  const db = await getDb();
+  const existing = (await db.queryOne("SELECT * FROM poll_questions WHERE id = ?", [id])) as
     | { title: string; description: string; theme_accent: string }
     | undefined;
   if (!existing) return null;
-  db.prepare(
+  (await db.execute(
     "UPDATE poll_questions SET title = ?, description = ?, theme_accent = ? WHERE id = ?"
-  ).run(
-    updates.title ?? existing.title,
+  , [updates.title ?? existing.title,
     updates.description ?? existing.description,
     updates.theme_accent ?? existing.theme_accent,
-    id
-  );
+    id]));
   return true;
 }
 
 export const deleteCategory = deleteQuestion;
 export const reorderCategories = reorderQuestions;
 
-export function addNominee(input: {
+export async function addNominee(input: {
   category_id: string;
   name: string;
   tagline?: string | null;
   avatar_url?: string | null;
 }) {
-  const opt = addQuestionOption({
+  const opt = await addQuestionOption({
     question_id: input.category_id,
     label: input.name,
     description: input.tagline,
@@ -1624,10 +1610,10 @@ export function addNominee(input: {
 
 export const deleteNominee = deleteQuestionOption;
 
-export function calculateResults(allowWhileOpen = false) {
-  const defaultPoll = getDefaultPoll();
+export async function calculateResults(allowWhileOpen = false) {
+  const defaultPoll = await getDefaultPoll();
   if (!defaultPoll) throw new Error("No project found.");
-  const res = calculatePollResults(defaultPoll.id, allowWhileOpen);
+  const res = await calculatePollResults(defaultPoll.id, allowWhileOpen);
   return {
     ...res,
     categories: res.questions.map((q) => ({
@@ -1639,7 +1625,7 @@ export function calculateResults(allowWhileOpen = false) {
   };
 }
 
-export function updateQuestion(
+export async function updateQuestion(
   id: string,
   updates: {
     title?: string;
@@ -1651,8 +1637,8 @@ export function updateQuestion(
     special_instruction?: string | null;
   }
 ) {
-  const db = getRawDb();
-  const existing = db.prepare("SELECT * FROM poll_questions WHERE id = ?").get(id) as
+  const db = await getDb();
+  const existing = (await db.queryOne("SELECT * FROM poll_questions WHERE id = ?", [id])) as
     | {
         title: string;
         description: string;
@@ -1665,13 +1651,12 @@ export function updateQuestion(
     | undefined;
   if (!existing) return null;
 
-  db.prepare(
+  (await db.execute(
     `UPDATE poll_questions
      SET title = ?, description = ?, question_type = ?, required = ?,
          min_selections = ?, max_selections = ?, special_instruction = ?
      WHERE id = ?`
-  ).run(
-    updates.title !== undefined ? updates.title.trim() : existing.title,
+  , [updates.title !== undefined ? updates.title.trim() : existing.title,
     updates.description !== undefined ? updates.description.trim() : existing.description,
     updates.question_type !== undefined ? updates.question_type : existing.question_type,
     updates.required !== undefined ? (updates.required ? 1 : 0) : existing.required,
@@ -1680,7 +1665,6 @@ export function updateQuestion(
     updates.special_instruction !== undefined
       ? updates.special_instruction?.trim() || null
       : existing.special_instruction,
-    id
-  );
+    id]));
   return true;
 }

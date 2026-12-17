@@ -486,11 +486,11 @@ const GROQ_TOOLS: GroqToolDefinition[] = [
   },
 ];
 
-function executeTool(
+async function executeTool(
   name: string,
   rawArgs: Record<string, unknown>,
   defaultPollId: string
-): { result: unknown; ok: boolean; mutated: boolean; summary: string } {
+): Promise<{ result: unknown; ok: boolean; mutated: boolean; summary: string }> {
   const resolvePollId = () =>
     typeof rawArgs.poll_id === "string" && rawArgs.poll_id.trim()
       ? rawArgs.poll_id.trim()
@@ -500,7 +500,7 @@ function executeTool(
     switch (name) {
       case "get_app_state": {
         const targetPollId = resolvePollId();
-        const { poll, overview, participants } = getAdminOverview(targetPollId);
+        const { poll, overview, participants } = await getAdminOverview(targetPollId);
         if (!poll) {
           return {
             ok: true,
@@ -509,8 +509,8 @@ function executeTool(
             result: { all_polls: [], active_poll: null, overview: null, questions: [] },
           };
         }
-        const questions = listQuestionsWithOptions(poll.id);
-        const allPolls = listPolls();
+        const questions = await listQuestionsWithOptions(poll.id);
+        const allPolls = await listPolls();
         return {
           ok: true,
           mutated: false,
@@ -550,7 +550,7 @@ function executeTool(
 
       case "get_results_summary": {
         const targetPollId = resolvePollId();
-        const results = calculatePollResults(targetPollId, true);
+        const results = await calculatePollResults(targetPollId, true);
         return {
           ok: true,
           mutated: false,
@@ -575,7 +575,7 @@ function executeTool(
 
       case "list_submissions": {
         const targetPollId = resolvePollId();
-        const submissions = listAllSubmissions(targetPollId);
+        const submissions = await listAllSubmissions(targetPollId);
         return {
           ok: true,
           mutated: false,
@@ -603,7 +603,7 @@ function executeTool(
           rawArgs.identity_mode === "full_anonymous"
             ? (rawArgs.identity_mode as IdentityMode)
             : "identified_pin";
-        const poll = createPoll({
+        const poll = await createPoll({
           title,
           description: typeof rawArgs.description === "string" ? rawArgs.description : undefined,
           welcome_headline:
@@ -657,7 +657,7 @@ function executeTool(
           updates.show_live_results = rawArgs.show_live_results;
         }
 
-        const updated = updatePoll(targetPollId, updates);
+        const updated = await updatePoll(targetPollId, updates);
         if (!updated) {
           return {
             ok: false,
@@ -685,7 +685,7 @@ function executeTool(
             result: { error: "poll_id is required." },
           };
         }
-        const deleted = deletePoll(targetPollId);
+        const deleted = await deletePoll(targetPollId);
         if (!deleted) {
           return {
             ok: false,
@@ -732,7 +732,7 @@ function executeTool(
               : "gold";
           const required = typeof qObj.required === "boolean" ? qObj.required : true;
 
-          const question = createQuestion({
+          const question = await createQuestion({
             poll_id: targetPollId,
             title,
             description,
@@ -752,7 +752,7 @@ function executeTool(
                   : null;
               if (label) {
                 addedOptions.push(
-                  addQuestionOption({
+                  await addQuestionOption({
                     question_id: question.id,
                     label,
                     description: optDesc,
@@ -799,7 +799,7 @@ function executeTool(
           updates.required = rawArgs.required;
         }
 
-        const updated = updateQuestion(questionId, updates);
+        const updated = await updateQuestion(questionId, updates);
         if (!updated) {
           return {
             ok: false,
@@ -837,7 +837,7 @@ function executeTool(
         }
         let deletedCount = 0;
         for (const id of ids) {
-          if (deleteQuestion(id)) deletedCount++;
+          if (await deleteQuestion(id)) deletedCount++;
         }
         if (deletedCount === 0) {
           return {
@@ -868,7 +868,7 @@ function executeTool(
             result: { error: "ordered_ids must be a non-empty array of question IDs." },
           };
         }
-        reorderQuestions(orderedIds);
+        await reorderQuestions(orderedIds);
         broadcastAdminUpdate("questions_reordered");
         return {
           ok: true,
@@ -898,7 +898,7 @@ function executeTool(
                 ? (item as { description: string }).description.trim()
                 : null;
             if (label) {
-              created.push(addQuestionOption({ question_id: questionId, label, description }));
+              created.push(await addQuestionOption({ question_id: questionId, label, description }));
             }
           }
         }
@@ -921,7 +921,7 @@ function executeTool(
             result: { error: "option_id is required." },
           };
         }
-        const deleted = deleteQuestionOption(optionId);
+        const deleted = await deleteQuestionOption(optionId);
         if (!deleted) {
           return {
             ok: false,
@@ -958,7 +958,7 @@ function executeTool(
           if (!name) continue;
           const email = typeof pObj.email === "string" ? pObj.email.trim() || null : null;
           const pin = typeof pObj.pin === "string" ? pObj.pin.trim() : undefined;
-          const participant = createParticipant({ poll_id: targetPollId, name, email, pin });
+          const participant = await createParticipant({ poll_id: targetPollId, name, email, pin });
           created.push({
             id: participant.id,
             name: participant.name,
@@ -986,7 +986,7 @@ function executeTool(
             result: { error: "participant_id is required." },
           };
         }
-        const updated = updateParticipant(participantId, {
+        const updated = await updateParticipant(participantId, {
           name: typeof rawArgs.name === "string" ? rawArgs.name : undefined,
           email: typeof rawArgs.email === "string" ? rawArgs.email : undefined,
           regenerate_pin:
@@ -1029,7 +1029,7 @@ function executeTool(
         }
         let deletedCount = 0;
         for (const id of ids) {
-          if (deleteParticipant(id)) deletedCount++;
+          if (await deleteParticipant(id)) deletedCount++;
         }
         if (deletedCount === 0) {
           return {
@@ -1210,16 +1210,16 @@ function describeToolAction(
   }
 }
 
-export function executeApprovedTools(
+export async function executeApprovedTools(
   calls: Array<{ id: string; tool: string; args: Record<string, unknown> }>,
   pollId?: string
-): { actions: AgentActionLog[]; mutated: boolean } {
-  const defaultPollId = pollId?.trim() || getDefaultPoll()?.id || "";
+): Promise<{ actions: AgentActionLog[]; mutated: boolean }> {
+  const defaultPollId = pollId?.trim() || (await getDefaultPoll())?.id || "";
   const actions: AgentActionLog[] = [];
   let mutated = false;
 
   for (const call of calls) {
-    const exec = executeTool(call.tool, call.args, defaultPollId);
+    const exec = await executeTool(call.tool, call.args, defaultPollId);
     if (exec.mutated) mutated = true;
     actions.push({
       id: call.id,
@@ -1248,7 +1248,7 @@ export async function runGroqAgent(params: {
   model: string;
 }> {
   const model = params.model || DEFAULT_GROQ_MODEL;
-  const defaultPollId = params.pollId?.trim() || getDefaultPoll()?.id || "";
+  const defaultPollId = params.pollId?.trim() || (await getDefaultPoll())?.id || "";
 
   const conversation: GroqMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
@@ -1368,7 +1368,7 @@ export async function runGroqAgent(params: {
       const pendingApprovals: PendingApproval[] = [];
       for (const c of parsedCalls) {
         if (READ_ONLY_TOOLS.has(c.name)) {
-          const exec = executeTool(c.name, c.args, defaultPollId);
+          const exec = await executeTool(c.name, c.args, defaultPollId);
           actions.push({
             id: c.id,
             tool: c.name,
@@ -1408,7 +1408,7 @@ export async function runGroqAgent(params: {
     });
 
     for (const c of parsedCalls) {
-      const exec = executeTool(c.name, c.args, defaultPollId);
+      const exec = await executeTool(c.name, c.args, defaultPollId);
       if (exec.mutated) mutated = true;
 
       actions.push({

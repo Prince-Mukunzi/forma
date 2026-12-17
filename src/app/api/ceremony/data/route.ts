@@ -5,7 +5,7 @@ import { calculatePollResults, getPollByIdOrSlug } from "@/lib/db";
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const pollParam = searchParams.get("poll") || searchParams.get("pollId");
-  const poll = getPollByIdOrSlug(pollParam);
+  const poll = await getPollByIdOrSlug(pollParam);
   if (!poll) {
     return NextResponse.json({ error: "Poll not found." }, { status: 404 });
   }
@@ -32,7 +32,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const results = calculatePollResults(poll.id, Boolean(adminSession));
+  const results = await calculatePollResults(poll.id, Boolean(adminSession));
   return NextResponse.json({
     ...results,
     preview_mode: poll.status !== "closed" || !poll.ceremony_unlocked,
