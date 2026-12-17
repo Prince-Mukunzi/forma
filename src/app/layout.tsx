@@ -21,7 +21,7 @@ const bricolage = Bricolage_Grotesque({
 export const metadata: Metadata = {
   title: "Forma Studio — Interactive Polls & Forms",
   description:
-    "Interactive polls, forms, and live presentation studio.",
+    "Interactive polls, forms, and live presentation studio by Mukunzi.",
 };
 
 export const viewport: Viewport = {

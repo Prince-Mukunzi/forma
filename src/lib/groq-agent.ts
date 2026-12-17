@@ -519,27 +519,31 @@ async function executeTool(
             all_polls: allPolls.map((p) => ({
               id: p.id,
               title: p.title,
-              slug: p.slug,
               status: p.status,
               identity_mode: p.identity_mode,
             })),
-            active_poll: poll,
+            active_poll: {
+              id: poll.id,
+              title: poll.title,
+              description: poll.description,
+              status: poll.status,
+              identity_mode: poll.identity_mode,
+              ceremony_unlocked: poll.ceremony_unlocked,
+              show_live_results: poll.show_live_results,
+            },
             overview,
             questions: questions.map((q) => ({
               id: q.id,
               title: q.title,
-              description: q.description,
               question_type: q.question_type,
               required: q.required,
-              theme_accent: q.theme_accent,
-              sort_order: q.sort_order,
               options: q.options.map((o) => ({
                 id: o.id,
                 label: o.label,
-                description: o.description,
               })),
             })),
-            participants: participants.map((p) => ({
+            participants_total: participants.length,
+            participants: participants.slice(0, 30).map((p) => ({
               id: p.id,
               name: p.name,
               voting_status: p.voting_status,
@@ -582,7 +586,15 @@ async function executeTool(
           summary: `Loaded ${submissions.length} submissions`,
           result: {
             count: submissions.length,
-            submissions: submissions.slice(0, 50),
+            submissions: submissions.slice(0, 10).map((s) => ({
+              id: s.id,
+              participant_name: s.participant_name,
+              submitted_at: s.submitted_at,
+              answers: s.answers.map((a) => ({
+                question: a.question_title,
+                value: a.display_value,
+              })),
+            })),
           },
         };
       }
@@ -1247,12 +1259,22 @@ export async function runGroqAgent(params: {
   mutated: boolean;
   model: string;
 }> {
-  const model = params.model || DEFAULT_GROQ_MODEL;
+  let activeModel = params.model || DEFAULT_GROQ_MODEL;
+  const fallbackOrder = [
+    activeModel,
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
+    "allam-2-7b",
+    "openai/gpt-oss-120b",
+  ].filter((m, idx, arr) => arr.indexOf(m) === idx);
+  const exhaustedModels = new Set<string>();
+
   const defaultPollId = params.pollId?.trim() || (await getDefaultPoll())?.id || "";
 
+  const recentMessages = params.messages.slice(-10);
   const conversation: GroqMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
-    ...params.messages.map((m) => ({
+    ...recentMessages.map((m) => ({
       role: m.role,
       content: m.content,
     })),
@@ -1270,23 +1292,28 @@ export async function runGroqAgent(params: {
   const maxSteps = 8;
 
   for (let step = 0; step < maxSteps; step++) {
-    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${params.apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: conversation,
-        tools: GROQ_TOOLS,
-        tool_choice: "auto",
-        temperature: 0.6,
-        max_tokens: 2048,
-      }),
-    });
+    let response: Response | null = null;
+    let lastError = "";
 
-    if (!response.ok) {
+    while (true) {
+      response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${params.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: activeModel,
+          messages: conversation,
+          tools: GROQ_TOOLS,
+          tool_choice: "auto",
+          temperature: 0.6,
+          max_tokens: 2048,
+        }),
+      });
+
+      if (response.ok) break;
+
       const errText = await response.text();
       let detail = `Groq API error (${response.status})`;
       try {
@@ -1297,7 +1324,22 @@ export async function runGroqAgent(params: {
       } catch {
         // Keep status message
       }
-      throw new Error(detail);
+      lastError = detail;
+
+      const isQuotaOrSizeError =
+        response.status === 413 ||
+        response.status === 429 ||
+        /tokens per minute|rate_limit|rate limit|request too large|quota/i.test(detail);
+
+      if (isQuotaOrSizeError) {
+        exhaustedModels.add(activeModel);
+        const nextModel = fallbackOrder.find((m) => !exhaustedModels.has(m));
+        if (nextModel) {
+          activeModel = nextModel;
+          continue;
+        }
+      }
+      throw new Error(lastError);
     }
 
     const data = (await response.json()) as {
@@ -1346,7 +1388,7 @@ export async function runGroqAgent(params: {
         pendingApprovals: [],
         usage,
         mutated,
-        model,
+        model: activeModel,
       };
     }
 
@@ -1397,7 +1439,7 @@ export async function runGroqAgent(params: {
         pendingApprovals,
         usage,
         mutated,
-        model,
+        model: activeModel,
       };
     }
 
@@ -1436,6 +1478,6 @@ export async function runGroqAgent(params: {
     pendingApprovals: [],
     usage,
     mutated,
-    model,
+    model: activeModel,
   };
 }

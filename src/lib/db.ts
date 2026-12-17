@@ -388,10 +388,21 @@ export async function deletePoll(pollId: string): Promise<boolean> {
 
 export async function listParticipantsPublic(pollId: string): Promise<ParticipantPublic[]> {
   const db = await getDb();
-  return (await db.queryAll(
-    "SELECT id, name, voting_status FROM participants WHERE poll_id = ? ORDER BY name ASC",
+  const rows = (await db.queryAll(
+    "SELECT id, name, voting_status, email FROM participants WHERE poll_id = ? ORDER BY name ASC",
     [pollId]
-  )) as unknown as ParticipantPublic[];
+  )) as {
+    id: string;
+    name: string;
+    voting_status: ParticipantPublic["voting_status"];
+    email: string | null;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    voting_status: r.voting_status,
+    has_email: Boolean(r.email && r.email.trim().length > 0),
+  }));
 }
 
 export async function getParticipantByInviteCode(
@@ -410,11 +421,31 @@ export async function getParticipantByInviteCode(
 export async function getParticipantAuthRecord(participantId: string) {
   const db = await getDb();
   return (await db.queryOne(
-    "SELECT id, poll_id, name, passcode_hash, voting_status FROM participants WHERE id = ?",
+    "SELECT id, poll_id, name, email, passcode_hash, pin_display, invite_code, voting_status FROM participants WHERE id = ?",
     [participantId]
   )) as
-    | { id: string; poll_id: string; name: string; passcode_hash: string; voting_status: string }
+    | {
+        id: string;
+        poll_id: string;
+        name: string;
+        email: string | null;
+        passcode_hash: string;
+        pin_display: string;
+        invite_code: string;
+        voting_status: string;
+      }
     | null;
+}
+
+export async function getParticipantAdminById(
+  participantId: string
+): Promise<ParticipantAdmin | null> {
+  const db = await getDb();
+  return (await db.queryOne(
+    `SELECT id, poll_id, name, email, phone, invite_code, pin_display, voting_status, started_at, completed_at, created_at
+     FROM participants WHERE id = ?`,
+    [participantId]
+  )) as ParticipantAdmin | null;
 }
 
 export async function getParticipantPublicById(
@@ -825,14 +856,29 @@ export async function updateParticipant(
     passcodeHash = hashPasscode(pinDisplay);
   }
 
+  const nextName = updates.name !== undefined ? updates.name.trim() : existing.name;
+
   (await db.execute(
     `UPDATE participants SET name = ?, email = ?, phone = ?, pin_display = ?, passcode_hash = ? WHERE id = ?`
-  , [updates.name !== undefined ? updates.name.trim() : existing.name,
+  , [nextName,
     updates.email !== undefined ? updates.email?.trim() || null : existing.email,
     updates.phone !== undefined ? updates.phone?.trim() || null : existing.phone ?? null,
     pinDisplay,
     passcodeHash,
     id]));
+
+  if (
+    updates.name !== undefined &&
+    nextName.toLowerCase() !== existing.name.trim().toLowerCase()
+  ) {
+    await db.execute(
+      `UPDATE question_options
+       SET label = ?
+       WHERE LOWER(TRIM(label)) = LOWER(TRIM(?))
+         AND question_id IN (SELECT id FROM poll_questions WHERE poll_id = ?)`,
+      [nextName, existing.name, existing.poll_id]
+    );
+  }
 
   return (await db.queryOne(
       `SELECT id, poll_id, name, email, phone, invite_code, pin_display, voting_status, started_at, completed_at, created_at
@@ -844,6 +890,44 @@ export async function deleteParticipant(id: string): Promise<boolean> {
   const db = await getDb();
   const res = (await db.execute("DELETE FROM participants WHERE id = ?", [id]));
   return res.changes > 0;
+}
+
+export async function resetParticipantVote(participantId: string): Promise<boolean> {
+  const db = await getDb();
+  const existing = (await db.queryOne(
+    "SELECT id, poll_id FROM participants WHERE id = ?",
+    [participantId]
+  )) as { id: string; poll_id: string } | null;
+  if (!existing) return false;
+
+  await db.transaction(async (tx) => {
+    await tx.execute("DELETE FROM voting_sessions WHERE participant_id = ?", [participantId]);
+    await tx.execute(
+      "DELETE FROM poll_submissions WHERE poll_id = ? AND participant_id = ?",
+      [existing.poll_id, participantId]
+    );
+    await tx.execute(
+      `UPDATE participants
+       SET voting_status = 'not_started', started_at = NULL, completed_at = NULL
+       WHERE id = ?`,
+      [participantId]
+    );
+  });
+  return true;
+}
+
+export async function resetAllPollVotes(pollId: string): Promise<void> {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    await tx.execute("DELETE FROM voting_sessions WHERE poll_id = ?", [pollId]);
+    await tx.execute("DELETE FROM poll_submissions WHERE poll_id = ?", [pollId]);
+    await tx.execute(
+      `UPDATE participants
+       SET voting_status = 'not_started', started_at = NULL, completed_at = NULL
+       WHERE poll_id = ?`,
+      [pollId]
+    );
+  });
 }
 
 export async function createQuestion(input: {

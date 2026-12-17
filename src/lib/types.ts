@@ -143,6 +143,7 @@ export interface ParticipantPublic {
   id: string;
   name: string;
   voting_status: VotingStatus;
+  has_email?: boolean;
 }
 
 export interface ParticipantAdmin {

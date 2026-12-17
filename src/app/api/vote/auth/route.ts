@@ -10,12 +10,16 @@ import { broadcastAdminUpdate } from "@/lib/events";
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as { participantId?: string; pin?: string };
-    const { participantId, pin } = body;
+    const body = (await request.json()) as {
+      participantId?: string;
+      pin?: string;
+      email?: string;
+    };
+    const { participantId, pin, email } = body;
 
-    if (!participantId || !pin) {
+    if (!participantId || (!pin && !email)) {
       return NextResponse.json(
-        { error: "Please select your name and enter your verification PIN." },
+        { error: "Please select your name and enter your verification PIN or email." },
         { status: 400 }
       );
     }
@@ -25,9 +29,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Participant not found." }, { status: 404 });
     }
 
-    if (!verifyPasscode(pin, record.passcode_hash)) {
+    const pinValid = Boolean(pin && verifyPasscode(pin, record.passcode_hash));
+    const emailValid = Boolean(
+      email &&
+        record.email &&
+        email.trim().toLowerCase() === record.email.trim().toLowerCase()
+    );
+
+    if (!pinValid && !emailValid) {
       return NextResponse.json(
-        { error: "Incorrect verification PIN. Please check your invite and try again." },
+        {
+          error: email
+            ? "That email does not match our records for this respondent."
+            : "Incorrect verification PIN. Please check your invite and try again.",
+        },
         { status: 401 }
       );
     }

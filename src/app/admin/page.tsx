@@ -881,6 +881,84 @@ export default function AdminDashboardPage() {
     pushToast({ title: "New PIN generated" });
   };
 
+  const handleSendInviteEmail = async (p: ParticipantAdmin) => {
+    try {
+      const res = await fetch(`/api/admin/participants/${p.id}/send-invite`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customMessage: inviteTemplate }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        pushToast({
+          title: "Email failed",
+          description: data.error || "Could not send invite email.",
+        });
+        return;
+      }
+      pushToast({
+        title: "Invite email sent",
+        description: `Sent verification link & PIN to ${p.email}`,
+      });
+    } catch {
+      pushToast({
+        title: "Network error",
+        description: "Could not send invite email.",
+      });
+    }
+  };
+
+  const handleResetParticipantVote = (p: ParticipantAdmin) => {
+    setConfirmState({
+      open: true,
+      title: `Reset vote for ${p.name}?`,
+      description:
+        "This deletes their submitted ballot and in-progress draft so they can vote again from scratch.",
+      confirmLabel: "Reset Vote",
+      destructive: true,
+      onConfirm: async () => {
+        const res = await fetch(`/api/admin/participants/${p.id}/reset-vote`, {
+          method: "POST",
+        });
+        if (!res.ok) {
+          pushToast({ title: "Reset failed", description: "Could not reset vote." });
+          return;
+        }
+        fetchOverview();
+        pushToast({
+          title: "Vote reset",
+          description: `${p.name} can now vote again.`,
+        });
+      },
+    });
+  };
+
+  const handleResetAllVotes = () => {
+    if (!poll) return;
+    setConfirmState({
+      open: true,
+      title: "Reset all votes for this poll?",
+      description:
+        "This deletes all submitted ballots and active sessions for every respondent in this poll so everyone can revote.",
+      confirmLabel: "Reset All Votes",
+      destructive: true,
+      onConfirm: async () => {
+        const res = await fetch(`/api/admin/polls/${poll.id}/reset-votes`, {
+          method: "POST",
+        });
+        if (!res.ok) {
+          pushToast({ title: "Reset failed", description: "Could not reset votes." });
+          return;
+        }
+        fetchOverview(poll.id);
+        pushToast({
+          title: "All votes reset",
+          description: "All respondents are back to Not Started.",
+        });
+      },
+    });
+  };
+
   const handleDeleteParticipant = (id: string, name: string) => {
     setConfirmState({
       open: true,
@@ -1962,6 +2040,23 @@ export default function AdminDashboardPage() {
                                         <AppIcon icon={PencilEdit02Icon} size={14} />
                                         Edit
                                       </DropdownMenuItem>
+                                      {p.email && (
+                                        <DropdownMenuItem
+                                          onSelect={() => handleSendInviteEmail(p)}
+                                        >
+                                          <AppIcon icon={LinkSquare01Icon} size={14} />
+                                          Send Invite Email
+                                        </DropdownMenuItem>
+                                      )}
+                                      {p.voting_status !== "not_started" && (
+                                        <DropdownMenuItem
+                                          variant="destructive"
+                                          onSelect={() => handleResetParticipantVote(p)}
+                                        >
+                                          <AppIcon icon={RefreshIcon} size={14} />
+                                          Reset Vote
+                                        </DropdownMenuItem>
+                                      )}
                                       <DropdownMenuItem
                                         variant="destructive"
                                         onSelect={() => handleDeleteParticipant(p.id, p.name)}
@@ -2520,18 +2615,28 @@ export default function AdminDashboardPage() {
                           />
                         </div>
 
-                        <div className="flex items-center justify-between pt-2">
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                           <Button type="submit">
                             {settingsSaved ? "Saved!" : "Save Settings"}
                           </Button>
-                          <Button
-                            type="button"
-                            variant="destructive"
-                            size="sm"
-                            onClick={handleDeletePoll}
-                          >
-                            <AppIcon icon={Delete02Icon} size={14} /> Delete Poll
-                          </Button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={handleResetAllVotes}
+                            >
+                              <AppIcon icon={RefreshIcon} size={14} /> Reset All Votes
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              size="sm"
+                              onClick={handleDeletePoll}
+                            >
+                              <AppIcon icon={Delete02Icon} size={14} /> Delete Poll
+                            </Button>
+                          </div>
                         </div>
                       </form>
                     </CardContent>

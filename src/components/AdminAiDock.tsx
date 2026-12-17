@@ -172,7 +172,10 @@ export function AdminAiDock({ pollId, pollTitle, onMutated }: AdminAiDockProps) 
     return window.sessionStorage.getItem(SESSION_KEY_STORAGE) ?? "";
   });
   const [models, setModels] = useState<GroqModelOption[]>([]);
-  const [selectedModel, setSelectedModel] = useState("openai/gpt-oss-120b");
+  const [selectedModel, setSelectedModel] = useState(() => {
+    if (typeof window === "undefined") return "openai/gpt-oss-120b";
+    return window.localStorage.getItem("forma_kairo_model") ?? "openai/gpt-oss-120b";
+  });
 
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
     if (typeof window === "undefined") {
@@ -267,8 +270,13 @@ export function AdminAiDock({ pollId, pollTitle, onMutated }: AdminAiDockProps) 
         setHasServerKey(Boolean(data.hasServerKey));
         if (Array.isArray(data.models) && data.models.length > 0) {
           setModels(data.models);
+          setSelectedModel((prev) => {
+            const exists = data.models.some((m: GroqModelOption) => m.id === prev);
+            return exists ? prev : data.defaultModel || data.models[0].id;
+          });
+        } else if (data.defaultModel) {
+          setSelectedModel((prev) => prev || data.defaultModel);
         }
-        if (data.defaultModel) setSelectedModel(data.defaultModel);
       })
       .catch(() => setHasServerKey(false));
   }, []);
@@ -751,9 +759,16 @@ export function AdminAiDock({ pollId, pollTitle, onMutated }: AdminAiDockProps) 
       .format(n)
       .toLowerCase();
 
-  const contextPercent = Math.min(
+  const avgTokensPerMsg =
+    messages.length > 0 && sessionUsage.totalTokens > 0
+      ? Math.max(400, Math.round(sessionUsage.totalTokens / messages.length))
+      : 1200;
+  const remainingTokens = Math.max(0, MODEL_CONTEXT_WINDOW - sessionUsage.totalTokens);
+  const messagesLeft = Math.floor(remainingTokens / avgTokensPerMsg);
+  const estimatedTotalMessages = Math.max(1, messages.length + messagesLeft);
+  const contextUsedPct = Math.min(
     100,
-    Math.round((sessionUsage.totalTokens / MODEL_CONTEXT_WINDOW) * 100)
+    Math.round((messages.length / estimatedTotalMessages) * 100)
   );
 
   const contextUsagePill = (
@@ -770,7 +785,7 @@ export function AdminAiDock({ pollId, pollTitle, onMutated }: AdminAiDockProps) 
           type="button"
           className="inline-flex h-7 items-center rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-medium text-[#E4E4E7] transition hover:bg-white/[0.08]"
         >
-          {contextPercent}% context
+          ~{messagesLeft} msgs left
         </button>
       </ContextTrigger>
       <ContextContent
@@ -780,34 +795,30 @@ export function AdminAiDock({ pollId, pollTitle, onMutated }: AdminAiDockProps) 
       >
         <ContextContentHeader className="space-y-2.5 p-0">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-white">Context</span>
+            <span className="font-medium text-white">Context Window</span>
             <span className="tabular-nums text-[#A1A1AA]">
-              {formatCompactTokens(sessionUsage.totalTokens)} /{" "}
-              {formatCompactTokens(MODEL_CONTEXT_WINDOW)}
+              ~{messagesLeft} msgs left
             </span>
           </div>
           <Progress
-            value={Math.min(100, (sessionUsage.totalTokens / MODEL_CONTEXT_WINDOW) * 100)}
+            value={contextUsedPct}
             className="h-1.5 bg-white/10"
           />
         </ContextContentHeader>
         <ContextContentBody className="space-y-1.5 p-0 pt-3">
           <div className="flex items-center justify-between text-xs">
-            <span className="text-[#A1A1AA]">Input</span>
-            <span className="tabular-nums text-white">
-              {formatCompactTokens(sessionUsage.inputTokens)}
-            </span>
+            <span className="text-[#A1A1AA]">Messages left</span>
+            <span className="tabular-nums text-white">~{messagesLeft}</span>
           </div>
           <div className="flex items-center justify-between text-xs">
-            <span className="text-[#A1A1AA]">Output</span>
-            <span className="tabular-nums text-white">
-              {formatCompactTokens(sessionUsage.outputTokens)}
-            </span>
+            <span className="text-[#A1A1AA]">Messages in chat</span>
+            <span className="tabular-nums text-white">{messages.length}</span>
           </div>
           <div className="flex items-center justify-between text-xs">
-            <span className="text-[#A1A1AA]">Reasoning</span>
+            <span className="text-[#A1A1AA]">Tokens used</span>
             <span className="tabular-nums text-white">
-              {formatCompactTokens(sessionUsage.reasoningTokens)}
+              {formatCompactTokens(sessionUsage.totalTokens)} /{" "}
+              {formatCompactTokens(MODEL_CONTEXT_WINDOW)}
             </span>
           </div>
         </ContextContentBody>
@@ -863,10 +874,32 @@ export function AdminAiDock({ pollId, pollTitle, onMutated }: AdminAiDockProps) 
               className="!field-sizing-fixed !min-h-[36px] max-h-40 !w-full flex-1 px-2 py-2 text-sm leading-5 text-white placeholder:text-[#71717A] [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
             />
             {!expanded && (
-              <PromptInputSubmit
-                status={loading ? "submitted" : undefined}
-                className="h-9 w-9 shrink-0 rounded-full bg-[#FAFAFA] text-[#09090B] hover:bg-[#E4E4E7]"
-              />
+              <div className="flex shrink-0 items-center gap-1">
+                <PromptInputButton
+                  title={bottomOpen ? "Hide chat" : "Show chat"}
+                  onClick={() => setBottomOpen((o) => !o)}
+                  className="h-8 w-8 rounded-full text-[#A1A1AA] hover:bg-white/10 hover:text-white"
+                >
+                  {bottomOpen ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronUp className="h-4 w-4" />
+                  )}
+                </PromptInputButton>
+
+                <PromptInputButton
+                  title="Move to right sidebar"
+                  onClick={() => setMode("sidebar")}
+                  className="hidden h-8 w-8 rounded-full text-[#A1A1AA] hover:bg-white/10 hover:text-white lg:inline-flex"
+                >
+                  <PanelRight className="h-4 w-4" />
+                </PromptInputButton>
+
+                <PromptInputSubmit
+                  status={loading ? "submitted" : undefined}
+                  className="h-9 w-9 shrink-0 rounded-full bg-[#FAFAFA] text-[#09090B] hover:bg-[#E4E4E7]"
+                />
+              </div>
             )}
           </PromptInputBody>
 
@@ -901,7 +934,14 @@ export function AdminAiDock({ pollId, pollTitle, onMutated }: AdminAiDockProps) 
 
                   <PromptInputSelect
                     value={selectedModel}
-                    onValueChange={setSelectedModel}
+                    onValueChange={(val) => {
+                      setSelectedModel(val);
+                      try {
+                        window.localStorage.setItem("forma_kairo_model", val);
+                      } catch {
+                        // ignore
+                      }
+                    }}
                     onOpenChange={setModelSelectOpen}
                   >
                     <PromptInputSelectTrigger className="h-7 rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[11px] text-[#E4E4E7]">
